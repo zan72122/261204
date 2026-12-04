@@ -28,6 +28,34 @@ export class Sparkles {
     this.g.attributes.position.needsUpdate = true; this.g.attributes.color.needsUpdate = true; this.g.attributes.size.needsUpdate = true;
   }
 }
+// guidance: a stream of sparkles flowing from the carried plug to its outlet along a soft arc
+export class Guide {
+  constructor(parent, N = 56) {
+    this.N = N; const g = this.g = new THREE.BufferGeometry(); this.pos = new Float32Array(N * 3); this.col = new Float32Array(N * 3); this.size = new Float32Array(N);
+    g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(this.col, 3)); g.setAttribute('size', new THREE.BufferAttribute(this.size, 1));
+    this.mat = new THREE.ShaderMaterial({
+      uniforms: { map: { value: TEX.softGlow() }, scale: { value: 800 } }, transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending, vertexColors: true,
+      vertexShader: 'attribute float size; varying vec3 vC; uniform float scale; void main(){ vC=color; vec4 mv=modelViewMatrix*vec4(position,1.0); gl_PointSize=size*scale/(-mv.z); gl_Position=projectionMatrix*mv; }',
+      fragmentShader: 'uniform sampler2D map; varying vec3 vC; void main(){ vec4 t=texture2D(map,gl_PointCoord); gl_FragColor=vec4(vC*t.a, t.a); }',
+    });
+    this.pts = new THREE.Points(g, this.mat); this.pts.frustumCulled = false; this.pts.renderOrder = 22; this.pts.visible = false; parent.add(this.pts);
+    this.u = new Float32Array(N); for (let i = 0; i < N; i++) this.u[i] = i / N; this.on = 0; this.c = new THREE.Color(); this.w = new THREE.Color('#ffffff');
+    this.a = new THREE.Vector3(); this.b = new THREE.Vector3(); this.m = new THREE.Vector3();
+  }
+  setScale(h) { this.mat.uniforms.scale.value = h * 0.9; }
+  update(dt, t, from, to, color, on) {
+    this.on += ((on ? 1 : 0) - this.on) * Math.min(1, dt * (on ? 8 : 4)); if (this.on < 0.01) { this.pts.visible = false; return; } this.pts.visible = true;
+    if (from) { this.a.copy(from); this.b.copy(to); this.c.set(color); }
+    const a = this.a, b = this.b, m = this.m.copy(a).lerp(b, 0.5); m.y += 0.35 + a.distanceTo(b) * 0.2;
+    for (let i = 0; i < this.N; i++) {
+      const u = this.u[i] = (this.u[i] + dt * 0.7) % 1; const v = 1 - u; const w = Math.sin(t * 6 + i * 2.1) * 0.035;
+      this.pos[i * 3] = v * v * a.x + 2 * v * u * m.x + u * u * b.x + w; this.pos[i * 3 + 1] = v * v * a.y + 2 * v * u * m.y + u * u * b.y + Math.cos(t * 5 + i) * 0.03; this.pos[i * 3 + 2] = v * v * a.z + 2 * v * u * m.z + u * u * b.z - w;
+      const k = Math.min(1, 0.25 + Math.sin(Math.PI * u)) * this.on * (0.75 + 0.25 * Math.sin(t * 13 + i * 1.7)); const tw = i % 3 === 0 ? this.w : this.c;
+      this.col[i * 3] = tw.r * k; this.col[i * 3 + 1] = tw.g * k; this.col[i * 3 + 2] = tw.b * k; this.size[i] = (i % 3 === 0 ? 0.1 : 0.17) * (0.75 + 0.55 * Math.sin(Math.PI * u));
+    }
+    this.g.attributes.position.needsUpdate = true; this.g.attributes.color.needsUpdate = true; this.g.attributes.size.needsUpdate = true;
+  }
+}
 // colourful paper sheets that the fan blows around (no writing on them)
 export class Papers {
   constructor(parent, N = 26) {

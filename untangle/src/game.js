@@ -8,7 +8,7 @@ import { Rope, resampleN } from './rope.js';
 import { Cat, Person } from './cat.js';
 import { buildGarden, TREE } from './garden.js';
 import { sun, aimSun, beam, glowSprite, glowDecal, skyDome } from './env.js';
-import { Sparkles, Papers, Rings } from './fx.js';
+import { Sparkles, Papers, Rings, Guide } from './fx.js';
 import { Sound } from './audio.js';
 import { Director, fitShot } from './cam.js';
 
@@ -21,7 +21,9 @@ const MOOD = {
   night: { sky: new THREE.Color('#93a9ff'), gnd: new THREE.Color('#3a3452'), sun: new THREE.Color('#a9b8ff'), sunI: 0.45, hemiI: 0.4, exp: 1.1 },
 };
 const SUNDIR = V(-0.44, -0.5, 1);
-const CAT_IDLE = V(-0.35, 0, 1.98);
+const CAT_IDLE = V(0.0, 0, 2.2); // between the plugs' rays, in front of the pile
+// how forgiving the controls are (5-year-olds): see magnetR() / grabR()
+const HELP_AFTER = 20; // seconds without progress before the cat carries the plug near its outlet
 const DOOR = V(1.35, 0, -2.5);
 // camera shots (A = low, child's eye level; B = dollhouse overview)
 const SHOTS = {
@@ -37,7 +39,7 @@ export class Game {
   constructor(stage, Q) {
     this.S = stage; this.Q = Q; this.scene = stage.scene; this.cam = stage.cam; this.dir = new Director(this.cam);
     this.t = 0; this.timers = []; this.phase = 'load'; this.cables = {}; this.connected = []; this.hold = null; this.power = 0; this.powerT = -1;
-    this.sound = new Sound(); this.ray = new THREE.Raycaster(); this.w = innerWidth; this.h = innerHeight; this.idleT = 0; this.hintsGiven = 0; this.catTok = 0; this.inviteT = 2; this.inviteI = 0;
+    this.sound = new Sound(); this.ray = new THREE.Raycaster(); this.w = innerWidth; this.h = innerHeight; this.idleT = 0; this.progressT = 0; this.lastHeld = null; this.hintsGiven = 0; this.catTok = 0; this.inviteT = 2; this.inviteI = 0;
     this.skyMix = { a: 'void', b: 'void', t: 1, from: null }; this.flash = 0; this.lastInput = 0;
   }
   // ---------------------------------------------------------------- build
@@ -56,7 +58,7 @@ export class Game {
     for (const k of ORDER) { const m = this.M[k]; if (lc[k]) { const L = PL(lc[k][0]); L.position.copy(m.group.localToWorld(m.lightPos.clone())); m.setLight(L, lc[k][1]); } m.set(0); m.kT = 0; }
     await yieldUI();
     this.world = roomWorld(false); for (const k of ORDER) this.world.noCollideNear.push({ x: this.M[k].exit.x, z: this.M[k].exit.z, r: 0.45 });
-    this.fx = new THREE.Group(); sc.add(this.fx); this.spark = new Sparkles(this.fx); this.papers = new Papers(this.fx); this.rings = new Rings(this.fx);
+    this.fx = new THREE.Group(); sc.add(this.fx); this.spark = new Sparkles(this.fx); this.papers = new Papers(this.fx); this.rings = new Rings(this.fx); this.guide = new Guide(this.fx);
     // outlets, cables, plugs
     ORDER.forEach((k, i) => this.cables[k] = this.makeCable(k, i));
     // gold-star outlet in the room (appears when all five are awake)
@@ -95,7 +97,7 @@ export class Game {
     const o = makeOutlet(k); this.scene.add(o.group);
     const I = o.info; const glow = glowDecal(this.scene, LAYOUT[k].outlet.p.clone(), I.n, KINDS[k].col, 1.25, 0);
     const badge = this.badge(k, I.center.clone().add(I.face.clone().multiplyScalar(0.32)).add(V(0, 0.42, 0)));
-    const c = { k, rope, plug: p, mat: mt, outlet: o.group, info: I, glow, badge, state: 'loose', dir: SPOTS[k].dir.clone().normalize(), hint: 0, emph: 0, prox: 0, wrongFlash: 0, lit: 0, hop: 0, lift: 0, cGlow: 0 };
+    const c = { k, outBase: 1, rope, plug: p, mat: mt, outlet: o.group, info: I, glow, badge, state: 'loose', dir: SPOTS[k].dir.clone().normalize(), hint: 0, emph: 0, prox: 0, wrongFlash: 0, lit: 0, hop: 0, lift: 0, cGlow: 0 };
     rope.endLift = 0.06; this.posePlug(c);
     return c;
   }
@@ -115,7 +117,7 @@ export class Game {
     return { mesh: mesh2, u, sOf, total: s };
   }
   onResize(w, h) {
-    this.w = w; this.h = h; const asp = w / h; this.spark && this.spark.setScale(h * (this.S.quality.dpr || 1));
+    this.w = w; this.h = h; const asp = w / h; this.spark && this.spark.setScale(h * (this.S.quality.dpr || 1)); this.guide && this.guide.setScale(h * (this.S.quality.dpr || 1));
     const roomPts = []; for (const x of [-3.12, 3.12]) for (const z of [-2.62, 2.5]) { roomPts.push(V(x, 0, z)); roomPts.push(V(x, 2.6, z)); }
     const freePts = [...roomPts, V(TREE.x - 4, 0, TREE.z), V(TREE.x + 4, 0, TREE.z), V(TREE.x, 8.6, TREE.z), V(TREE.x - 3.5, 6.5, TREE.z), V(TREE.x + 3.5, 6.5, TREE.z)];
     const gardenPts = [V(-0.2, 0, -3.3), V(2.6, 0, -3.3), V(-0.5, 0, -8.5), V(2.8, 0, -8.5), V(1.4, 1.5, -9.6)];
@@ -140,7 +142,7 @@ export class Game {
   }
   skipIntro() { if (this.phase !== 'intro') return; this.shot('roomB', 1.3); this.catGoIdle(++this.catTok); this.startPlay(false); }
   startPlay(instant) {
-    this.phase = 'play'; this.idleT = 0; this.cat.autoYawn = true; this.cat.batting = 0;
+    this.phase = 'play'; this.idleT = 0; this.progressT = 0; this.cat.autoYawn = true; this.cat.batting = 0;
     if (instant) { this.shot('roomB', 0); this.cat.group.position.copy(CAT_IDLE); this.cat.faceTo(V(0.6, 0, 7)); this.cat.group.rotation.y = this.cat.heading; this.cat.setPose('sit', 0.01); }
     // plugs say hello one by one
     ORDER.forEach((k, i) => this.after(0.4 + i * 0.32).then(() => { const c = this.cables[k]; if (c.state === 'loose') { c.hop = 0.5; this.sound.bell(72 + [0, 2, 4, 7, 9][i], { dur: 0.8, gain: 0.05 }); } }));
@@ -166,6 +168,7 @@ export class Game {
       if (c.morph) { this.updateMorph(c, dt); changed = true; }
       if (c.grow) { c.grow.k = Math.min(1, c.grow.k + dt / c.grow.dur); r.drawFrac = ease(c.grow.k); changed = true; if (c.grow.k >= 1) { const f = c.grow.done; c.grow = null; f && f(); } }
       if (changed || c.dirty) { r.render(); c.dirty = false; }
+      if (c.mag) this.updateMagnet(c, dt);
       this.posePlug(c, dt);
       this.updateOutletGlow(c, dt);
       c.mat.userData.u.uTime.value = t;
@@ -185,7 +188,10 @@ export class Game {
     if (this.fairyK !== undefined) this.garden.fairy.set(this.fairyK, this.fairyWave ?? 1, t);
     // gentle hints when nothing happens for a while (no text: the cat helps, outlets glow)
     const helpPhase = this.phase === 'play' || this.phase === 'garden';
-    if (helpPhase && !this.hold && !this.pending) { this.idleT += dt; const lim = this.hintsGiven === 0 ? 11 : 15; if (this.idleT > lim && !this.catBusy) { this.idleT = 0; this.catHelp(); } }
+    // the cat helps when a plug has not made it in for a while (it never takes a plug out of the child's hand)
+    if (helpPhase && !this.catBusy) { this.progressT += dt; if (this.progressT > HELP_AFTER && !this.hold && !this.pending && !this.allCables().some(c => c.mag)) { this.progressT = 0; this.catHelp(); } }
+    // guidance stream: sparkles flow from the carried plug to the one outlet it belongs to
+    { const gc = this.hold ? this.hold.c : this.allCables().find(c => c.mag); this.guide.update(dt, t, gc ? gc.plug.position : null, gc ? gc.info.center.clone().addScaledVector(gc.info.face, 0.1) : null, gc ? KINDS[gc.k].col : null, !!gc); }
     if (helpPhase && !this.hold && !this.catBusy) { this.inviteT -= dt; if (this.inviteT < 0) { this.inviteT = 3.2; const loose = this.looseCables(); if (loose.length) loose[this.inviteI++ % loose.length].hop = 0.5; } }
     if (this.phase === 'free') { this.starT = (this.starT ?? 8) - dt; if (this.starT < 0) { this.starT = 14 + Math.random() * 10; this.shootingStar(); } }
     this.updateShooting(dt);
@@ -212,40 +218,47 @@ export class Game {
   posePlug(c, dt = 0) {
     const p = c.plug; const r = c.rope; const inner = p.userData.inner;
     if (c.state === 'connected' || c.state === 'connecting') { if ((!c.morph || c.morph.plugDone) && !c.snapping) { if (c.state === 'connected' || c.morph) p.scale.setScalar(CONN_S); orientPlug(p, c.info.back.clone(), c.info.face.clone().negate()); } }
-    else if (c.state === 'held' || c.state === 'catpush' || c.state === 'hopback') { orientPlug(p, c.backPos.clone(), c.dir.clone()); }
+    else if (c.state === 'held' || c.state === 'catpush' || c.state === 'hopback' || c.state === 'magnet') { orientPlug(p, c.backPos.clone(), c.dir.clone()); }
     else if (c.k === 'tree' && r.drawFrac < 1 && this.posePlugTip) { this.posePlugTip(); }
     else { const e = r.end, pe = r.prevEnd; const d = e.clone().sub(pe); d.y = 0; if (d.lengthSq() > 1e-6) c.dir.lerp(d.normalize(), Math.min(1, dt * 8)).normalize(); orientPlug(p, e, c.dir.clone().setY(0).normalize()); }
     // hop (invitation), lift when held
     if (c.hop > 0) c.hop = Math.max(0, c.hop - dt); const hp = c.hop > 0 ? Math.sin(Math.PI * (1 - c.hop / 0.5)) : 0;
     c.lift += ((c.state === 'held' ? 1 : 0) - c.lift) * Math.min(1, dt * 10);
-    inner.position.y = hp * 0.07; inner.rotation.z = hp * 0.25 * Math.sin(this.t * 20); inner.scale.setScalar(1 + 0.22 * c.lift + hp * 0.08);
+    if (c.state !== 'catpush' && c.roll) { let r = c.roll % (Math.PI * 2); if (r > Math.PI) r -= Math.PI * 2; if (r < -Math.PI) r += Math.PI * 2; c.roll = r * Math.max(0, 1 - dt * 6); } // the cat rolls the plug like a little log
+    inner.position.y = hp * 0.07; inner.rotation.z = hp * 0.25 * Math.sin(this.t * 20) + (c.roll || 0); inner.scale.setScalar(1 + 0.22 * c.lift + hp * 0.08);
   }
   updateOutletGlow(c, dt) {
     const isTree = c.k === 'tree';
     const hintOn = isTree ? 0.45 : (c.hint > 0 ? 0.28 + 0.12 * Math.sin(this.t * 2.4 + c.k.length) : 0);
     c.wrongFlash = Math.max(0, c.wrongFlash - dt * 1.5); c.emph = Math.max(0, c.emph - dt);
     const emph = c.emph > 0 ? 0.7 + 0.3 * Math.sin(this.t * 6) : 0;
-    let g = Math.max(hintOn, c.prox, emph, c.wrongFlash * 0.8); if (c.state === 'connected') g = 0.35 + 0.1 * Math.sin(this.t * 1.5);
+    const carried = (this.hold && this.hold.c === c) || c.state === 'magnet'; const pulse = 0.5 + 0.5 * Math.sin(this.t * 7);
+    const someoneCarried = !!this.hold || this.allCables().some(o => o.state === 'magnet');
+    c.dimK = (c.dimK ?? 0) + (((someoneCarried && !carried) ? 1 : 0) - (c.dimK ?? 0)) * Math.min(1, dt * 6);
+    let g = Math.max(hintOn, c.prox, emph, c.wrongFlash * 0.8, carried ? 0.75 + 0.25 * pulse : 0); if (c.state === 'connected') g = 0.35 + 0.1 * Math.sin(this.t * 1.5);
+    g *= 1 - 0.75 * c.dimK;
+    c.pul = (c.pul ?? 0) + ((carried ? 1 : 0) - (c.pul ?? 0)) * Math.min(1, dt * 6); c.outlet.scale.setScalar(c.outBase * (1 + c.pul * (0.18 + 0.2 * pulse)));
+    if (c.outlet.userData.setDim) c.outlet.userData.setDim(c.dimK);
     if (c.state === 'connected') c.lit = Math.min(1, c.lit + dt * 2);
     c.g = (c.g ?? 0) + (g - (c.g ?? 0)) * Math.min(1, dt * 8);
     if (c.outlet && c.outlet.userData.set) c.outlet.userData.set(c.g, c.lit);
-    c.glow.material.opacity = c.g * 0.85; const s = (isTree ? 1.3 : 1.0) + c.g * 0.6; c.glow.scale.set(s, s, 1);
-    const showBadge = c.state !== 'connected' && (c.prox > 0.15 || c.emph > 0 || (c.hint > 0 && c.state === 'held') || c.wrongFlash > 0.2 || (isTree && c.state !== 'connected'));
+    c.glow.material.opacity = c.g * 0.85; const s = (isTree ? 1.3 : 1.0) + c.g * 0.6 + c.pul * (0.5 + 0.5 * pulse); c.glow.scale.set(s, s, 1);
+    const showBadge = c.state !== 'connected' && c.dimK < 0.5 && (carried || c.prox > 0.15 || c.emph > 0 || c.wrongFlash > 0.2 || (isTree && c.state !== 'connected'));
     c.bOp = (c.bOp ?? 0) + ((showBadge ? Math.max(0.55, c.g) : 0) - (c.bOp ?? 0)) * Math.min(1, dt * 6);
-    c.badge.material.opacity = c.bOp; const bs = 0.3 + c.g * 0.12 + Math.sin(this.t * 3) * 0.015; c.badge.scale.set(bs, bs, 1); c.badge.visible = c.bOp > 0.01;
+    c.badge.material.opacity = c.bOp; const bs = 0.3 + c.g * 0.12 + c.pul * 0.12 * pulse + Math.sin(this.t * 3) * 0.015; c.badge.scale.set(bs, bs, 1); c.badge.visible = c.bOp > 0.01;
     // the plug glows a little when it is held / connected
-    const pg = c.state === 'connected' ? 0.9 : c.state === 'held' ? 0.35 + c.prox * 0.6 : (c.hint > 0 ? 0.08 : 0); c.pg = (c.pg ?? 0) + (pg - (c.pg ?? 0)) * Math.min(1, dt * 6); c.plug.userData.setGlow(c.pg);
+    const pg = c.state === 'connected' ? 0.9 : c.state === 'magnet' ? 1 : c.state === 'held' ? 0.35 + c.prox * 0.6 : (c.hint > 0 ? 0.08 : 0); c.pg = (c.pg ?? 0) + (pg - (c.pg ?? 0)) * Math.min(1, dt * 6); c.plug.userData.setGlow(c.pg);
   }
   // ---------------------------------------------------------------- input
   screenOf(v) { const p = v.clone().project(this.cam); return { x: (p.x + 1) / 2 * this.w, y: (1 - p.y) / 2 * this.h, z: p.z }; }
   rayAt(pt) { this.ray.setFromCamera(new THREE.Vector2(pt.x / this.w * 2 - 1, -(pt.y / this.h) * 2 + 1), this.cam); return this.ray; }
   planeAt(pt, y) { const r = this.rayAt(pt).ray; const t = (y - r.origin.y) / r.direction.y; if (!(t > 0)) return null; return r.origin.clone().add(r.direction.clone().multiplyScalar(t)); }
-  draggable() { if (this.phase === 'play') return ORDER.map(k => this.cables[k]).filter(c => c.state === 'loose' || c.state === 'catpush' || c.state === 'hopback'); if ((this.phase === 'garden' || this.phase === 'free') && this.rainbow && this.rainbow.state !== 'connecting') return [this.rainbow]; return []; }
+  draggable() { if (this.phase === 'play') return ORDER.map(k => this.cables[k]).filter(c => c.state === 'loose' || c.state === 'catpush' || c.state === 'hopback'); if ((this.phase === 'garden' || this.phase === 'free') && this.rainbow && this.rainbow.state !== 'connecting' && this.rainbow.state !== 'magnet') return [this.rainbow]; return []; }
   down(pt) {
     this.lastInput = this.t; this.idleT = 0;
     if (this.phase === 'intro') { this.skipIntro(); }
-    const cands = this.draggable(); const rad = Math.max(64, Math.min(this.w, this.h) * 0.09); let best = null, bd = 1e9;
-    for (const c of cands) { const sp = this.screenOf(c.plug.position); const d = Math.hypot(sp.x - pt.x, sp.y - pt.y); if (d < bd) { bd = d; best = c; } }
+    const cands = this.draggable(); let best = null, bd = 1e9, rad = 0;
+    for (const c of cands) { const sp = this.screenOf(c.plug.position); const d = Math.hypot(sp.x - pt.x, sp.y - pt.y); if (d < bd) { bd = d; best = c; rad = this.grabR(c); } }
     if (best && bd > rad) { // maybe the finger is on the cable itself: take that cable's plug
       const hits = this.rayAt(pt).intersectObjects(cands.map(c => c.rope.mesh), false); best = hits.length ? cands.find(c => c.rope.mesh === hits[0].object) : null;
     }
@@ -253,21 +266,27 @@ export class Game {
     if (best) return this.grab(best, pt);
     this.tapWorld(pt);
   }
+  // generous touch targets: twice the old radius (about 18% of the short side) for loose plugs
+  grabR(c) { const base = Math.max(64, Math.min(this.w, this.h) * 0.09); return c.state === 'connected' ? base : base * 2; }
+  // the right outlet pulls the plug in once it is within about a quarter of the screen
+  magnetR() { return Math.max(this.w, this.h) * 0.25; }
+  screenDist(c) { const a = this.screenOf(c.plug.position), b = this.screenOf(c.info.center); return Math.hypot(a.x - b.x, a.y - b.y); }
   move(pt) { if (this.pending) { const P = this.pending; if (Math.hypot(pt.x - P.x, pt.y - P.y) > 28) { this.pending = null; this.grab(P.c, pt); } return; }
-    if (this.hold) { this.hold.pt = pt; return; } if (this.orbitDrag) { const d = this.orbitDrag; this.dir.orbit.vy = -(pt.x - d.x) / this.w * 3 / 0.016 * 0.2; this.dir.orbit.vp = (pt.y - d.y) / this.h * 1.5 / 0.016 * 0.2; d.x = pt.x; d.y = pt.y; } }
+    if (this.hold) { const H = this.hold; H.pt = pt; H.moved = Math.max(H.moved, Math.hypot(pt.x - H.p0.x, pt.y - H.p0.y)); return; } if (this.orbitDrag) { const d = this.orbitDrag; this.dir.orbit.vy = -(pt.x - d.x) / this.w * 3 / 0.016 * 0.2; this.dir.orbit.vp = (pt.y - d.y) / this.h * 1.5 / 0.016 * 0.2; d.x = pt.x; d.y = pt.y; } }
   up(pt) { if (this.pending) { const P = this.pending; this.pending = null; this.tapWorld(P.pt); this.orbitDrag = null; return; } if (this.hold) this.release(); this.orbitDrag = null; }
   grab(c, pt) {
     if (c.state === 'catpush') { this.catPush = null; this.cat.pushing = 0; this.cat.setPose('sit'); this.catBusy = false; ++this.catTok; }
-    if (c.state === 'connected' && c.k === 'tree') this.unplugTree();
+    const fromSocket = c.state === 'connected'; if (fromSocket && c.k === 'tree') this.unplugTree();
     c.state = 'held'; c.plug.scale.setScalar(c.k === 'tree' ? GARDEN_S : PLUG_S); const r = c.rope; r.wake(); r.endPin = r.end.clone(); c.backPos = r.end.clone(); c.grip = c.plug.position.clone();
-    this.hold = { c, pt, level: -1, wrongCD: 0, t0: this.t }; this.sound.pick(); this.sound.humSet(true, 0);
+    this.hold = { c, pt, p0: { x: pt.x, y: pt.y }, moved: 0, armed: !fromSocket, level: -1, wrongCD: 0, t0: this.t }; this.sound.pick(); this.sound.humSet(true, 0); this.lastHeld = c;
+    this.sound.bell(84 + (ORDER.indexOf(c.k) + 1) * 2, { t: 0.08, dur: 1.2, gain: 0.05 }); // a little 'look there' chime as the guide appears
     if (this.cat && !this.catBusy) this.cat.look = c.grip;
     this.spark.emit(c.plug.position, { color: KINDS[c.k].col, n: 6, speed: 0.6, size: 0.1, life: 0.6 });
   }
   updateHold(dt) {
     const H = this.hold, c = H.c; const tgt = this.planeAt(H.pt, LIFT); if (!tgt) return;
     const W = c.k === 'tree' ? this.gardenWorld : this.world; W.clampPoint(tgt, 0.16); tgt.y = Math.max(LIFT, tgt.y);
-    c.grip.lerp(tgt, 1 - Math.exp(-dt * 16));
+    c.grip.lerp(tgt, 1 - Math.exp(-dt * 6.5)); // floats after the finger
     // guidance: the matching outlet glows brighter and the tone rises as the plug gets closer
     const A = c.info.approach; const d = Math.hypot(c.grip.x - A.x, c.grip.z - A.z); c.prox = clamp(1 - (d - 0.3) / 3.4, 0, 1) ** 1.3;
     const lvl = Math.floor(c.prox * 7); if (lvl > H.level && lvl > 0) this.sound.near(lvl); H.level = Math.max(H.level, lvl); if (lvl < H.level - 1) H.level = lvl;
@@ -279,17 +298,38 @@ export class Game {
     const r = c.rope; const prev = r.point(r.n - 3); const along = c.grip.clone().sub(prev); along.y = 0; if (along.lengthSq() < 1e-6) along.copy(c.dir);
     along.normalize(); const nearK = clamp(1 - (d - 0.2) / 1.2, 0, 1); const want = along.lerp(c.info.face.clone().negate(), nearK).normalize(); want.y -= 0.15 * (1 - nearK); c.dir.lerp(want.normalize(), Math.min(1, dt * 10)).normalize();
     c.backPos.copy(c.grip).addScaledVector(c.dir, -0.12 * c.plug.scale.x); r.endPin.copy(c.backPos); r.wake();
-    if (d < 0.42) this.connect(c);
+    // magnet: inside ~1/4 of the screen from the right outlet the plug flies in by itself (after a tiny drag or a short hold)
+    // (a plug just pulled out of its socket in free play must leave the range once before it is pulled back in)
+    const sd = this.screenDist(c); if (!H.armed && sd > this.magnetR() * 1.05) H.armed = true;
+    if (H.armed && (d < 0.42 || (sd < this.magnetR() && (H.moved > 18 || this.t - H.t0 > 0.25)))) this.magnetTo(c);
   }
   release() {
     const H = this.hold; this.hold = null; const c = H.c; this.sound.humSet(false); if (this.cat && !this.catBusy) this.cat.look = null;
     if (c.state !== 'held') return; c.prox = 0;
     const A = c.info.approach; const d = Math.hypot(c.grip.x - A.x, c.grip.z - A.z);
-    if (d < 0.75) return this.connect(c);
+    // (a plug pulled out of its socket in free play and let go nearby stays out, so things can be switched off)
+    if (d < 0.75 || (H.armed && this.screenDist(c) < this.magnetR())) return this.magnetTo(c);
     // near a wrong outlet: hop back towards the middle of the room
     let wrong = null; if (c.k !== 'tree') for (const k of ORDER) { const o = this.cables[k]; if (k !== c.k && o.state !== 'connected' && Math.hypot(c.grip.x - o.info.approach.x, c.grip.z - o.info.approach.z) < 0.85) wrong = o; }
     if (wrong) { c.state = 'hopback'; const from = c.backPos.clone(); const to = from.clone().lerp(V(PILE.x, R + 0.06, PILE.z), 0.35); to.y = R + 0.06; this.sound.bounce(); wrong.wrongFlash = 1; this.hopAnim(c, from, to, 0.45); return; }
     c.state = 'loose'; c.rope.endPin = null; c.rope.wake(); this.sound.drop();
+  }
+  magnetTo(c) {
+    if (c.state === 'magnet' || c.state === 'connecting' || c.state === 'connected') return;
+    if (this.hold && this.hold.c === c) { this.hold = null; this.sound.humSet(false); }
+    if (c.state === 'catpush') { this.catPush = null; this.cat.pushing = 0; this.cat.setPose('sit', 0.3); this.catBusy = false; ++this.catTok; }
+    const r = c.rope; r.wake(); if (!c.grip) c.grip = c.plug.position.clone(); if (!c.backPos) c.backPos = r.end.clone();
+    const from = c.grip.clone(); const to = c.info.approach.clone(); const dist = from.distanceTo(to);
+    c.state = 'magnet'; c.prox = 1; c.mag = { from, to, k: 0, dur: clamp(0.3 + dist * 0.12, 0.35, 0.8), lift: 0.15 + dist * 0.08 };
+    this.sound.near(5); this.after(0.12).then(() => this.sound.near(7));
+  }
+  updateMagnet(c, dt) {
+    const M = c.mag; M.k = Math.min(1, M.k + dt / M.dur); const e = ease(M.k); const r = c.rope;
+    c.grip.lerpVectors(M.from, M.to, e); c.grip.y += Math.sin(Math.PI * e) * M.lift;
+    c.dir.lerp(c.info.face.clone().negate(), Math.min(1, dt * 8)).normalize();
+    c.backPos.copy(c.grip).addScaledVector(c.dir, -0.12 * c.plug.scale.x); r.endPin = c.backPos.clone(); r.wake();
+    if (Math.random() < 0.6) this.spark.emit(c.plug.position, { color: KINDS[c.k].col, n: 2, speed: 0.25, size: 0.1, life: 0.5, grav: 0 });
+    if (M.k >= 1) { c.mag = null; c.state = 'held'; this.connect(c); }
   }
   hopAnim(c, from, to, dur) { c.hopA = { from, to, k: 0, dur }; const step = () => { if (c.state !== 'hopback') return; c.hopA.k = Math.min(1, c.hopA.k + 1 / 60 / dur); const e = ease(c.hopA.k); c.backPos.lerpVectors(from, to, e); c.backPos.y += Math.sin(Math.PI * e) * 0.35; c.rope.endPin = c.backPos.clone(); c.rope.wake(); if (c.hopA.k < 1) this.after(1 / 60).then(step); else { c.state = 'loose'; c.rope.endPin = null; } }; step(); }
   tapWorld(pt) {
@@ -317,7 +357,7 @@ export class Game {
     c.state = 'connecting'; c.prox = 0; const r = c.rope; r.endPin = null; r.mode = 'morph';
     const path = connectedPath(c.k, this.M[c.k].exit); const pts = resampleN(path, r.n); const to = new Float32Array(r.n * 3); pts.forEach((p, i) => to.set([p.x, p.y, p.z], i * 3));
     c.mat.userData.u.uLen.value = path.getLength();
-    const first = this.connected.length === 0; this.connected.push(c.k); this.idleT = 0;
+    const first = this.connected.length === 0; this.connected.push(c.k); this.idleT = 0; this.progressT = 0;
     const done = () => { c.state = 'connected'; c.cGlow = 1.1; this.wakeMachine(c.k, first); };
     if (instant) { r.setPoints(to); r.render(); c.state = 'connected'; c.lit = 1; c.cGlow = 1.1; this.M[c.k].kT = 1; this.M[c.k].set(1); this.sound.setLayer(c.k, true); if (first) this.powerOn(true); this.onWoke(c.k, true); return; }
     c.morph = { from: r.p.slice(), to, k: 0, dur: 1.5, plugDone: false, done };
@@ -357,7 +397,7 @@ export class Game {
   // ---------------------------------------------------------------- the cat
   catPath(from, to) {
     // tiny A* on a 0.2 m grid of the room floor
-    const cs = 0.2, x0 = -2.8, z0 = -2.3, nx = 29, nz = 24; const blocked = (x, z) => { for (const s of this.world.solids) { if (s.r) { if (Math.hypot(x - s.x, z - s.z) < s.r + 0.2) return true; } else if (x > s.x0 - 0.2 && x < s.x1 + 0.2 && z > s.z0 - 0.2 && z < s.z1 + 0.2) return true; } if (x > 0.55 && x < 2.05 && z > 0.3 && z < 1.8) return true; for (const [mx, mz] of [[-2.5, -2.0], [2.45, -1.05]]) if (Math.hypot(x - mx, z - mz) < 0.4) return true; return false; };
+    const cs = 0.2, x0 = -2.8, z0 = -2.3, nx = 29, nz = 24; const blocked = (x, z) => { for (const s of this.world.solids) { if (s.r) { if (Math.hypot(x - s.x, z - s.z) < s.r + 0.2) return true; } else if (x > s.x0 - 0.2 && x < s.x1 + 0.2 && z > s.z0 - 0.2 && z < s.z1 + 0.2) return true; } if (x > 0.55 && x < 2.05 && z > 0.3 && z < 1.8) return true; for (const [mx, mz] of [[-2.6, -1.8], [2.45, -1.05]]) if (Math.hypot(x - mx, z - mz) < 0.4) return true; return false; };
     const inRoom = (p) => p.x > -3 && p.x < 3 && p.z > -2.5 && p.z < 2.5; if (!inRoom(from) || !inRoom(to)) return [to.clone()];
     const ci = (p) => [clamp(Math.round((p.x - x0) / cs), 0, nx - 1), clamp(Math.round((p.z - z0) / cs), 0, nz - 1)];
     const [sx, sz] = ci(from), [tx, tz] = ci(to); const key = (i, j) => j * nx + i; const open = [[sx, sz]]; const g = new Map([[key(sx, sz), 0]]); const came = new Map(); const hfn = (i, j) => Math.hypot(i - tx, j - tz);
@@ -372,29 +412,47 @@ export class Game {
   looseCables() { if (this.phase === 'garden') return this.rainbow && this.rainbow.state === 'loose' ? [this.rainbow] : []; return ORDER.map(k => this.cables[k]).filter(c => c.state === 'loose'); }
   async catHelp() {
     const loose = this.looseCables(); if (!loose.length) return; const garden = this.phase === 'garden'; const W = garden ? this.gardenWorld : this.world;
-    const c = loose.sort((a, b) => a.rope.end.distanceTo(a.info.approach) - b.rope.end.distanceTo(b.info.approach))[0];
+    // the plug the child was trying last (if it is still out), otherwise the one nearest to its outlet
+    const c = (this.lastHeld && loose.includes(this.lastHeld)) ? this.lastHeld : loose.sort((a, b) => a.rope.end.distanceTo(a.info.approach) - b.rope.end.distanceTo(b.info.approach))[0];
     const tok = ++this.catTok; this.catBusy = true; this.hintsGiven++; const cat = this.cat;
-    if (cat.sleep) { cat.sleep = false; cat.setEyes('open'); cat.setPose('stand'); cat.group.position.set(1.72, 0, 2.05); await this.after(0.4); if (tok !== this.catTok) return; }
-    const goal = c.info.approach.clone().setY(0); const plugP = c.rope.end.clone().setY(0); const dirG = goal.clone().sub(plugP); const dist = dirG.length(); dirG.normalize();
-    const stand = plugP.clone().addScaledVector(dirG, -0.5);
-    W.clampPoint(stand, 0.25); stand.y = 0;
-    await cat.walkPath(this.catPath(cat.pos, stand), 0.85); if (tok !== this.catTok || c.state !== 'loose') { this.catBusy = false; return; }
-    cat.faceTo(goal); cat.setPose('push', 0.3); cat.pushing = 1; this.sound.meow();
-    c.state = 'catpush'; c.rope.wake(); c.backPos = c.rope.end.clone(); c.rope.endPin = c.backPos.clone(); c.dir.copy(dirG);
-    const push = Math.max(0.3, Math.min(1.6, dist - 0.9)); const to = c.backPos.clone().addScaledVector(dirG, push); W.clampPoint(to, 0.15); to.y = c.backPos.y;
-    c.emph = 6;
-    await new Promise((res) => { this.catPush = { c, from: c.backPos.clone(), to, k: 0, dur: push / 0.32, dirG, res }; });
-    if (tok !== this.catTok) return;
-    cat.pushing = 0; cat.setPose('sit', 0.35); if (c.state === 'catpush') { c.state = 'loose'; c.rope.endPin = null; }
-    cat.look = c.info.center.clone(); this.sound.meow(); c.emph = 4; c.hop = 0.5;
-    await this.after(3.2); if (tok !== this.catTok) return;
+    const bail = () => { if (tok === this.catTok) { this.catBusy = false; this.progressT = 0; } };
+    if (cat.sleep) { cat.sleep = false; cat.setEyes('open'); cat.setPose('stand'); cat.group.position.set(1.72, 0, 2.05); await this.after(0.4); if (tok !== this.catTok) return bail(); }
+    // where to bring it: just in front of the outlet, well inside the magnet range
+    const A = c.info.approach.clone().setY(0); const plugP = c.rope.end.clone().setY(0); const toA = A.clone().sub(plugP); const distA = toA.length();
+    const goal = A.clone().addScaledVector(toA.normalize(), -Math.min(0.35, distA * 0.5)); W.clampPoint(goal, 0.15); goal.y = 0;
+    // route for the plug (around furniture in the room)
+    let route = garden ? [goal.clone()] : this.catPath(plugP, goal); if (!route.length) route = [goal.clone()];
+    const first = route[0].clone().sub(plugP).setY(0); if (first.lengthSq() < 1e-6) first.copy(toA); first.normalize();
+    const stand = plugP.clone().addScaledVector(first, -0.5); W.clampPoint(stand, 0.25); stand.y = 0;
+    cat.look = c.plug.position.clone();
+    await cat.walkPath(this.catPath(cat.pos, stand), 1.0); if (tok !== this.catTok || c.state !== 'loose') return bail();
+    cat.faceTo(route[0]); cat.setPose('push', 0.3); cat.pushing = 1; cat.look = null; this.sound.meow();
+    c.state = 'catpush'; c.rope.wake(); c.backPos = c.rope.end.clone(); c.rope.endPin = c.backPos.clone(); c.emph = 8;
+    const y = c.backPos.y; const pts = [c.backPos.clone(), ...route.map(p => V(p.x, y, p.z))];
+    let len = 0; for (let i = 1; i < pts.length; i++) len += pts[i].distanceTo(pts[i - 1]);
+    await new Promise((res) => { this.catPush = { c, pts, len, s: 0, speed: 0.6, res }; });
+    if (tok !== this.catTok) return bail();
+    cat.pushing = 0; if (c.state === 'catpush') { c.state = 'loose'; c.rope.endPin = null; c.dir.copy(c.info.face).negate().setY(0).normalize(); }
+    // step aside so the plug is plainly visible (and free to touch), then sit and look at the outlet
+    { const pp = c.rope.end.clone().setY(0); const away = cat.pos.clone().setY(0).sub(pp); away.y = 0; if (away.lengthSq() < 1e-4) away.set(1, 0, 0); away.normalize();
+      const sideV = V(-away.z, 0, away.x); const camSide = this.cam.position.clone().setY(0).sub(pp); if (sideV.dot(camSide) > 0) sideV.negate();
+      const to = pp.clone().addScaledVector(sideV, 0.55).addScaledVector(away, 0.15); W.clampPoint(to, 0.25); to.y = 0;
+      cat.setPose('stand', 0.2); await cat.walkPath([to], 0.9); if (tok !== this.catTok) return bail(); }
+    cat.setPose('sit', 0.35); cat.faceTo(c.info.center); cat.look = c.info.center.clone(); this.sound.meow(); c.emph = 5; c.hop = 0.5; this.progressT = 0;
+    await this.after(3.2); if (tok !== this.catTok) return bail();
     this.catBusy = false; cat.look = null; if (garden) { cat.faceTo(TREE); cat.setPose('sit', 0.4); } else this.catGoIdle(tok);
   }
   updateCatPush(dt) {
     const P = this.catPush; const c = P.c; if (c.state !== 'catpush') { this.catPush = null; P.res(); return; }
-    P.k = Math.min(1, P.k + dt / P.dur); c.backPos.lerpVectors(P.from, P.to, P.k); c.rope.endPin.copy(c.backPos); c.rope.wake();
-    this.cat.group.position.copy(c.backPos).addScaledVector(P.dirG, -0.48).setY(0);
-    if (P.k >= 1) { this.catPush = null; P.res(); }
+    P.s = Math.min(P.len, P.s + dt * P.speed);
+    // position along the polyline and the local direction of travel
+    let s = P.s, i = 1; while (i < P.pts.length - 1 && s > P.pts[i].distanceTo(P.pts[i - 1])) { s -= P.pts[i].distanceTo(P.pts[i - 1]); i++; }
+    const a = P.pts[i - 1], b = P.pts[i]; const seg = b.clone().sub(a); const L = seg.length() || 1e-6; const tdir = seg.clone().divideScalar(L).setY(0).normalize();
+    c.backPos.copy(a).addScaledVector(seg, Math.min(1, s / L)); c.rope.endPin.copy(c.backPos); c.rope.wake();
+    // the plug lies sideways and rolls like a little log while the cat pushes it
+    const side = V(-tdir.z, 0, tdir.x); c.dir.lerp(side, Math.min(1, dt * 8)).normalize(); c.roll = (c.roll || 0) + dt * P.speed / 0.09;
+    this.cat.group.position.copy(c.backPos).addScaledVector(tdir, -0.5).setY(0); this.cat.faceTo(c.backPos);
+    if (P.s >= P.len) { this.catPush = null; P.res(); }
   }
   async catKotatsu(tok, instant) {
     const cat = this.cat; this.catBusy = false;
@@ -439,7 +497,7 @@ export class Game {
     await this.after(4.0);
     this.shot('gardenB', 3.0, { arc: 1.0 });
     await this.after(3.0);
-    this.phase = 'garden'; this.idleT = 0; this.hintsGiven = 0; this.catBusy = false; this.rainbow.hint = 1;
+    this.phase = 'garden'; this.idleT = 0; this.progressT = 0; this.hintsGiven = 0; this.catBusy = false; this.rainbow.hint = 1;
     this.rainbow.plug.userData.inner && (this.rainbow.hop = 0.5);
   }
   makeGardenWorld() {
@@ -459,7 +517,7 @@ export class Game {
     const p0 = makePlug('tree', { map: ptex, scale: CONN_S }); orientPlug(p0, gi.back.clone(), gi.face.clone().negate()); this.scene.add(p0); p0.userData.setGlow(1);
     const s = this.tree.socket; const faceFlat = s.n.clone().setY(0).normalize();
     const info = { center: s.pos.clone(), face: s.n.clone(), faceFlat, back: s.pos.clone().add(s.n.clone().multiplyScalar(0.047 * 1.45 + PLUG_BODY * CONN_S - 0.012)), approach: s.pos.clone().add(faceFlat.clone().multiplyScalar(0.6)).setY(LIFT) };
-    const c = { k: 'tree', rope, plug: p, mat: mt, outlet: s.group, info, glow: this.treeGlow, badge: this.treeBadge, state: 'loose', dir: V(0, 0, -1), hint: 0, emph: 0, prox: 0, wrongFlash: 0, lit: 0, hop: 0, lift: 0, cGlow: 0.5 };
+    const c = { k: 'tree', outBase: s.group.scale.x, rope, plug: p, mat: mt, outlet: s.group, info, glow: this.treeGlow, badge: this.treeBadge, state: 'loose', dir: V(0, 0, -1), hint: 0, emph: 0, prox: 0, wrongFlash: 0, lit: 0, hop: 0, lift: 0, cGlow: 0.5 };
     this.treeGlow.visible = true; this.rainbow = c;
     // while growing, the free plug rides on the tip
     const origPose = this.posePlug.bind(this);

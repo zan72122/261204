@@ -100,12 +100,14 @@ export function orientPlug(p, backPos, dir, roll = 0) {
 }
 export function outlet(kind) {
   const K = KINDS[kind]; const g = new THREE.Group(); const S = 1.45; const inner = new THREE.Group(); inner.scale.setScalar(S); g.add(inner);
-  inner.add(mesh(rbox(0.3, 0.3, 0.06, 0.06), mat('#fbf6ec', { rough: 0.35, clear: 0.4 }), V(0, 0, 0.005)));
+  const plateM = mat('#fbf6ec', { rough: 0.35, clear: 0.4 }); inner.add(mesh(rbox(0.3, 0.3, 0.06, 0.06), plateM, V(0, 0, 0.005)));
   const rim = new THREE.ExtrudeGeometry(ringShape(K.shape, 0.075, 0.03), { depth: 0.012, bevelEnabled: true, bevelThickness: 0.004, bevelSize: 0.004, bevelSegments: 2, curveSegments: 20 });
   const rimM = mat(K.col, { rough: 0.3, clear: 0.8, emissive: K.col, ei: 0 }); inner.add(mesh(rim, rimM, V(0, 0, 0.035), { cast: false }));
   const holeM = mat('#2a2f45', { rough: 0.9, emissive: K.col, ei: 0 }); inner.add(mesh(new THREE.ShapeGeometry(shape2D(K.shape, 0.076), 20), holeM, V(0, 0, 0.0355), { cast: false }));
   const hole2M = mat('#151829', { rough: 0.9, emissive: '#ffffff', ei: 0 }); inner.add(mesh(new THREE.ShapeGeometry(shape2D(K.shape, 0.05), 20), hole2M, V(0, 0, 0.0357), { cast: false }));
-  g.userData = { kind, inner, S, front: 0.047 * S };
+  g.userData = { kind, inner, S, front: 0.047 * S, dimMats: [plateM, rimM].map(m => ({ m, base: m.color.clone() })) };
+  // other outlets get a little darker while a plug is being carried (only the right one stays bright)
+  g.userData.setDim = (k) => { for (const d of g.userData.dimMats) d.m.color.copy(d.base).multiplyScalar(1 - 0.45 * k); };
   g.userData.set = (glow, lit) => { rimM.emissiveIntensity = 0.15 + glow * 1.6; holeM.emissiveIntensity = lit * 0.6 + glow * 0.25; hole2M.emissiveIntensity = lit * 0.5 + glow * 0.3; holeM.color.set(lit > 0.5 ? K.col : '#2a2f45'); };
   g.userData.set(0, 0);
   return g;
