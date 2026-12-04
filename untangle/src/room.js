@@ -24,7 +24,7 @@ export const LAYOUT = {
 // plug resting spots at the start: every plug already lies a little OUTSIDE the pile, on its front side,
 // pointing outwards (easy to see and to grab; a short pull frees the cable)
 const spot = (deg) => { const a = deg * Math.PI / 180, c = Math.cos(a), s = Math.sin(a); return { pre: V(PILE.x + c * 0.58, R, PILE.z + s * 0.58), end: V(PILE.x + c * 0.98, R, PILE.z + s * 0.98), dir: V(c, 0, s) }; };
-export const SPOTS = { lamp: spot(168), aqua: spot(132), tv: spot(100), kotatsu: spot(58), fan: spot(-18) };
+export const SPOTS = { lamp: spot(168), aqua: spot(132), tv: spot(100), kotatsu: spot(38), fan: spot(-18) };
 
 // outlet geometry helpers: face direction leans towards the play camera
 export function outletInfo(k) {
@@ -72,21 +72,91 @@ export function tangleRoute(k, i, exit, seed = 7) {
   const rand = rng(seed + i * 13); const C = PILE; const toC = C.clone().sub(exit); const side = V(-toC.z, 0, toC.x).normalize();
   const m1 = exit.clone().lerp(C, 0.4).add(side.clone().multiplyScalar((rand() - 0.5) * 0.5)); m1.y = R; const m2 = exit.clone().lerp(C, 0.72).add(side.clone().multiplyScalar((rand() - 0.5) * 0.3)); m2.y = R;
   const sp = SPOTS[k];
-  // a shallow tangle: each cable makes only one loose loop in the pile, so a short pull frees it
   return [exit.clone(), m1, m2, ...tanglePts(rand, C, { n: 3, R0: 0.16, R1: 0.48, h: 0.12, a0: i * 1.3, avoid: CATSPOT, avoidR: 0.34 }), sp.pre.clone(), sp.end.clone()];
 }
 
+// ---------- laying a cable down: dense points; where the cable crosses itself the later part lies on top
+export function densify(pts, seg = 0.05) {
+  const curve = new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0.5); const L = curve.getLength(); const n = Math.max(2, Math.round(L / seg) + 1);
+  const out = []; for (let i = 0; i < n; i++) out.push(curve.getPointAt(i / (n - 1))); return out;
+}
+// self-crossings of a dense polyline seen from above: [{ i, j, t, u, ang }] (segment i is crossed later by segment j)
+export function crossings2D(P) {
+  const out = [];
+  for (let i = 0; i < P.length - 1; i++) {
+    const a = P[i], b = P[i + 1]; const r1x = b.x - a.x, r1z = b.z - a.z;
+    for (let j = i + 2; j < P.length - 1; j++) {
+      const c = P[j], d = P[j + 1]; const r2x = d.x - c.x, r2z = d.z - c.z; const den = r1x * r2z - r1z * r2x; if (Math.abs(den) < 1e-12) continue;
+      const qx = c.x - a.x, qz = c.z - a.z; const t = (qx * r2z - qz * r2x) / den, u = (qx * r1z - qz * r1x) / den;
+      if (t >= 0 && t < 1 && u >= 0 && u < 1) { const ang = Math.asin(Math.min(1, Math.abs(den) / (Math.hypot(r1x, r1z) * Math.hypot(r2x, r2z) || 1))); out.push({ i, j, t, u, ang }); }
+    }
+  }
+  return out;
+}
+// lift the upper strand at every crossing so it plainly passes over (heights stack: the cable was dropped in order)
+export function liftCrossings(P, X, seg = 0.05) {
+  const base = P.map(p => p.y); const y = base.slice(); const w = 0.24;
+  for (const x of [...X].sort((p, q) => p.j - q.j)) {
+    const under = y[x.i] + (y[x.i + 1] - y[x.i]) * x.t; const top = under + 2.15 * R; const jc = x.j + x.u;
+    for (let k = 0; k < P.length; k++) { const d = Math.abs(k - jc) * seg / w; if (d >= 1) continue; const sh = d < 0.35 ? 1 : 0.5 + 0.5 * Math.cos(Math.PI * (d - 0.35) / 0.65); y[k] = Math.max(y[k], base[k] + (top - base[jc | 0]) * sh); }
+  }
+  return P.map((p, k) => V(p.x, y[k], p.z));
+}
+// a clean lay is one whose crossings read clearly: steep enough, not in the plug's tail, inside the pile, and no near-misses that look like extra crossings
+export function layQuality(P, X, { tail = 0.5, seg = 0.05, centre = null, radius = 9, why = null } = {}) {
+  const n = P.length; const tailI = n - 1 - Math.round(tail / seg);
+  const no = (r) => { if (why) why[r] = (why[r] || 0) + 1; return false; };
+  for (const x of X) { if (x.ang < 0.35) return no('angle'); if (x.j + 1 >= tailI || x.i + 1 >= tailI) return no('tailX'); if (centre) { const p = P[x.j]; if (Math.hypot(p.x - centre.x, p.z - centre.z) > radius) return no('outside'); } }
+  const nearX = (a, b) => X.some(x => Math.abs(x.i - a) < 5 && Math.abs(x.j - b) < 5);
+  for (let a = 0; a < n; a += 2) for (let b = a + 9; b < n; b += 1) { const d = Math.hypot(P[a].x - P[b].x, P[a].z - P[b].z); if (d < 2.25 * R && !nearX(a, b)) return no('nearmiss'); }
+  // the plug's tail keeps clear of the rest of the cable
+  for (let b = tailI; b < n; b++) for (let a = 0; a < tailI - 12; a++) if (Math.hypot(P[a].x - P[b].x, P[a].z - P[b].z) < 0.16) return no('tailClear');
+  return true;
+}
+// stage 1: two cables lying on their own, no tangle, plugs pointing towards the player (fully visible)
+export const FLAT = {
+  lamp: [V(-2.2, R, -1.45), V(-1.85, R, -0.85), V(-1.25, R, -0.25), V(-0.78, R, 0.28), V(-0.78, R, 0.72), V(-0.98, R, 1.08), V(-1.08, R, 1.42)],
+  tv: [V(-0.45, R, -2.0), V(0.15, R, -1.55), V(0.62, R, -0.95), V(0.88, R, -0.35), V(0.95, R, 0.05), V(1.02, R, 0.42)],
+};
+export function flatRoute(k, exit) { const P = densify([exit.clone(), ...FLAT[k].map(p => p.clone())]); P.forEach(p => p.y = R); return P; }
+// later stages: one new cable lies in a pile in the middle of the rug, crossing itself a set number of times
+export const PILES = {
+  aqua: { cross: [1, 2], n: 3, R1: 0.4 },
+  fan: { cross: [3, 4], n: 5, R1: 0.48 },
+  kotatsu: { cross: [6, 8], n: 7, R1: 0.58 },
+};
+export function pileRoute(k, exit, seed = 11, over = null) {
+  const cfg = over || PILES[k]; const C = PILE; const sp = SPOTS[k]; let best = null;
+  for (let s = 0; s < 1500; s++) {
+    const rand = rng(seed + s * 7919 + k.length * 31); const toC = C.clone().sub(exit); const side = V(-toC.z, 0, toC.x).normalize();
+    const m1 = exit.clone().lerp(C, 0.45).add(side.clone().multiplyScalar((rand() - 0.5) * 0.4)); const m2 = exit.clone().lerp(C, 0.75).add(side.clone().multiplyScalar((rand() - 0.5) * 0.3));
+    const loops = tanglePts(rand, C, { n: cfg.n, R0: 0.1, R1: cfg.R1, h: 0, a0: rand() * 6.28, avoid: CATSPOT, avoidR: 0.3 });
+    const pts = [exit.clone(), m1, m2, ...loops, sp.pre.clone(), sp.end.clone()]; pts.forEach(p => p.y = R);
+    const P = densify(pts); const X = crossings2D(P);
+    if (X.length < cfg.cross[0] || X.length > cfg.cross[1]) continue;
+    if (!layQuality(P, X, { centre: C, radius: cfg.R1 + 0.3 })) continue;
+    best = { P, X, s }; break;
+  }
+  if (!best) { const pts = [exit.clone(), ...tanglePts(rng(seed), C, { n: cfg.n, R0: 0.1, R1: cfg.R1, h: 0 }), sp.pre.clone(), sp.end.clone()]; pts.forEach(p => p.y = R); const P = densify(pts); best = { P, X: crossings2D(P), s: -1 }; }
+  return { pts: liftCrossings(best.P, best.X), crossings: best.X.length, seedTry: best.s };
+}
+export function routeFor(k, exit) {
+  if (FLAT[k]) return { pts: flatRoute(k, exit), crossings: 0 };
+  return pileRoute(k, exit);
+}
+export function layRoute(pts, opt = {}) { const P = densify(pts); const X = crossings2D(P); return { pts: liftCrossings(P, X), crossings: X.length, ok: layQuality(P, X, opt) }; }
+
 // ---------- collision world for ropes and the held plug ----------
 export class World {
-  constructor() { this.walls = []; this.solids = []; this.drapes = []; this.noCollideNear = []; }
+  constructor() { this.walls = []; this.solids = []; this.drapes = []; this.noCollideNear = []; this.off = new Set(); }
   wall(x0, z0, x1, z1, h = 3) { this.walls.push({ x0, z0, x1, z1, h }); }
   collide(p, o, r, q) {
     let x = p[o], y = p[o + 1], z = p[o + 2];
     let ground = r;
-    for (const d of this.drapes) if (x > d.x0 - r && x < d.x1 + r && z > d.z0 - r && z < d.z1 + r) ground = Math.max(ground, d.top + r);
+    for (const d of this.drapes) if (!(d.tag && this.off.has(d.tag)) && x > d.x0 - r && x < d.x1 + r && z > d.z0 - r && z < d.z1 + r) ground = Math.max(ground, d.top + r);
     let skip = false; for (const s of this.noCollideNear) { const dx = x - s.x, dz = z - s.z; if (dx * dx + dz * dz < s.r * s.r) skip = true; }
     if (!skip) for (const s of this.solids) {
-      if (y > s.h + r) continue;
+      if (y > s.h + r || (s.tag && this.off.has(s.tag))) continue;
       if (s.r) { const dx = x - s.x, dz = z - s.z; const d = Math.sqrt(dx * dx + dz * dz); if (d < s.r + r) { const k = (s.r + r) / (d || 1e-4); x = s.x + dx * k; z = s.z + dz * k; } continue; }
       if (x > s.x0 - r && x < s.x1 + r && z > s.z0 - r && z < s.z1 + r) {
         const dl = x - (s.x0 - r), dr = (s.x1 + r) - x, db = z - (s.z0 - r), df = (s.z1 + r) - z; const m = Math.min(dl, dr, db, df);
@@ -110,11 +180,11 @@ export function roomWorld(doorOpen = false) {
   const W = new World(); const { X, Z } = ROOM; const [d0, d1] = ROOM.door;
   W.wall(-X, -Z, -X, Z); W.wall(X, -Z, X, Z); W.wall(-X, Z - 0.02, X, Z - 0.02, 0.6); // invisible front edge
   if (doorOpen) { W.wall(-X, -Z, d0, -Z); W.wall(d1, -Z, X, -Z); } else W.wall(-X, -Z, X, -Z);
-  W.solids.push({ x0: -2.94, x1: -2.5, z0: -0.44, z1: 0.54, h: 1.2 }); // aquarium
+  W.solids.push({ x0: -2.94, x1: -2.5, z0: -0.44, z1: 0.54, h: 1.2, tag: 'aqua' }); // aquarium
   W.solids.push({ x0: -2.05, x1: -0.55, z0: -2.42, z1: -1.98, h: 0.45 }); // tv stand
   W.solids.push({ x0: -2.95, x1: -1.95, z0: 1.95, z1: 2.45, h: 0.65 }); // shelf
   W.solids.push({ x: 2.68, z: 2.32, r: 0.25, h: 0.45 }); // plant pot
-  W.drapes.push({ x0: 0.68, x1: 1.92, z0: 0.43, z1: 1.67, top: 0.42 }); // kotatsu (cables drape over it)
+  W.drapes.push({ x0: 0.68, x1: 1.92, z0: 0.43, z1: 1.67, top: 0.42, tag: 'kotatsu' }); // kotatsu (cables drape over it)
   return W;
 }
 
@@ -208,8 +278,9 @@ export function addMachines(scene) {
 // soft contact shadows under furniture (stand-in for ambient occlusion)
 export function contactShadows(scene) {
   const g = new THREE.Group(); const m = new THREE.MeshBasicMaterial({ map: TEX.blob(), transparent: true, depthWrite: false, opacity: 0.85 });
-  for (const [x, z, sx, sz, ry] of [[-2.72, 0.05, 0.8, 1.3, 0], [-1.3, -2.2, 1.9, 0.75, 0], [1.3, 1.05, 1.8, 1.8, 0.12], [-2.45, 2.2, 1.2, 0.6, 0.25], [2.68, 2.32, 0.6, 0.6, 0], [-2.6, -1.8, 0.6, 0.6, 0], [2.45, -1.05, 0.55, 0.55, 0]]) {
-    const p = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), m); p.rotation.set(-Math.PI / 2, 0, ry); p.scale.set(sx, sz, 1); p.position.set(x, 0.013, z); p.renderOrder = 1; g.add(p);
+  const by = {};
+  for (const [x, z, sx, sz, ry, k] of [[-2.72, 0.05, 0.8, 1.3, 0, 'aqua'], [-1.3, -2.2, 1.9, 0.75, 0, 'tv'], [1.3, 1.05, 1.8, 1.8, 0.12, 'kotatsu'], [-2.45, 2.2, 1.2, 0.6, 0.25, 'shelf'], [2.68, 2.32, 0.6, 0.6, 0, 'plant'], [-2.6, -1.8, 0.6, 0.6, 0, 'lamp'], [2.45, -1.05, 0.55, 0.55, 0, 'fan']]) {
+    const p = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), m); p.rotation.set(-Math.PI / 2, 0, ry); p.scale.set(sx, sz, 1); p.position.set(x, 0.013, z); p.renderOrder = 1; g.add(p); by[k] = p;
   }
-  scene.add(g); return g;
+  scene.add(g); return { group: g, by };
 }
