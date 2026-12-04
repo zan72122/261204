@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>きょうのゲーム</title>
+<style>
+  body { margin:0; font-family: sans-serif; background:#101b29; color:#eaf2ff; }
+  main { max-width: 900px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 22px; margin: 8px 0 20px; }
+  .grid { display:grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap:16px; }
+  a.tile { display:block; text-decoration:none; color:inherit; background:#1b2c42; border-radius:16px; padding:20px; border:2px solid #33507a; }
+  a.tile:active { background:#24405f; }
+  .swatch { height:110px; border-radius:12px; background:#3e4a67; position:relative; overflow:hidden; margin-bottom:14px; }
+  .block { position:absolute; background:#e8c832; border-radius:6px; }
+  .green { position:absolute; background:#50bf12; border-radius:6px; width:26px; height:26px; right:18px; top:14px; }
+  .name { font-size:19px; font-weight:bold; }
+  .desc { font-size:14px; opacity:.85; margin-top:6px; line-height:1.5; }
+</style>
+</head>
+<body>
+<main>
+  <h1>きょうのゲーム（2026-12-04）</h1>
+  <div class="grid">
+    <a class="tile" href="block-puzzle/">
+      <div class="swatch">
+        <div class="block" style="left:22px; bottom:14px; width:26px; height:26px;"></div>
+        <div class="block" style="left:60px; bottom:14px; width:26px; height:64px;"></div>
+        <div class="block" style="left:98px; bottom:14px; width:26px; height:64px;"></div>
+        <div class="block" style="left:136px; bottom:40px; width:64px; height:26px;"></div>
+        <div class="green"></div>
+      </div>
+      <div class="name">ブロック合体パズル</div>
+      <div class="desc">黄色いブロックに触るとくっついて大きくなる。ダブルタップで外せる。緑に触ればクリア。全6面・指1本で遊べます。</div>
+    </a>
+  </div>
+</main>
+</body>
+</html>
