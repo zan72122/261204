@@ -286,6 +286,7 @@ export function rgb(a, al = 1) {
 // たくさん並ぶときの模様（パターン）用のタイル
 // layout: 'col'（縦に積む） 'row'（横に並べる） 'grid'
 const tileCache = new Map();
+function rngT(seed) { let a = seed >>> 0 || 1; return () => { a = (a * 1664525 + 1013904223) >>> 0; return a / 4294967296; }; }
 export function itemTile(it, lit, itemPx, layout) {
   const pxs = Math.max(1, Math.pow(2, Math.round(Math.log2(Math.max(1, itemPx)))));
   const key = it.id + '|' + lit.key + '|' + pxs + '|' + layout;
@@ -294,13 +295,39 @@ export function itemTile(it, lit, itemPx, layout) {
   const bw = b.x1 - b.x0, bh = b.y1 - b.y0;
   // 1つぶんの大きさ（px）: 横幅 = vis.w, 縦 = uh
   const uw = pxs, uhpx = pxs * (it.vis.uh / it.vis.w);
-  const n = layout === 'col' ? [1, 8] : layout === 'row' ? [8, 1] : [4, 4];
-  const tw = Math.max(1, Math.round(uw * n[0])), th = Math.max(1, Math.round(uhpx * n[1]));
+  const n = layout === 'col' ? [1, 8] : layout === 'row' ? [8, 1] : layout === 'pile' ? [5, 5] : [4, 4];
+  const pk = layout === 'pile' ? 0.8 : 1; // 山はぎっしり重なる
+  const tw = Math.max(1, Math.round(uw * n[0] * pk)), th = Math.max(1, Math.round(uhpx * n[1] * pk));
   const c = mkCanvas(tw, th), g = ctx2(c);
   const s = uw / bw;
   const lv = pickMip(lit.levels, sp.w * s);
   const ls = lv.width / sp.w;
-  if (pxs < 3) {
+  if (layout === 'pile') {
+    // ばらばらの向き・大きさで重なりあう山の模様（はしはつなぎ目なし）
+    const R = rngT(it.id.length * 97 + pxs);
+    const dk = sp.avg.map(v => Math.round(v * 0.45));
+    g.fillStyle = `rgb(${dk.join(',')})`; g.fillRect(0, 0, tw, th);
+    if (pxs < 3) {
+      const id = g.getImageData(0, 0, tw, th), d = id.data;
+      for (let i = 0; i < d.length; i += 4) {
+        const v = 0.55 + R() * 0.7;
+        d[i] = Math.min(255, sp.avg[0] * v); d[i + 1] = Math.min(255, sp.avg[1] * v); d[i + 2] = Math.min(255, sp.avg[2] * v);
+      }
+      g.putImageData(id, 0, 0);
+    } else {
+      const m = n[0] * n[1] * 2.2, w = sp.w * s, h = sp.h * s;
+      for (let k = 0; k < m; k++) {
+        const x = R() * tw, y = R() * th, sc = 0.85 + R() * 0.3, rot = (R() - 0.5) * (it.mat === 'round' ? 6 : 1.2);
+        for (const ox of [-tw, 0, tw]) for (const oy of [-th, 0, th]) {
+          const cx = x + ox, cy = y + oy;
+          if (cx < -uw * 1.5 || cx > tw + uw * 1.5 || cy < -uhpx * 1.5 || cy > th + uhpx * 1.5) continue;
+          g.save(); g.translate(cx, cy); g.rotate(rot); g.scale(sc, sc);
+          g.drawImage(lv, 0, 0, lv.width, lv.height, -(b.x0 + bw / 2) * s, -(b.y0 + bh / 2) * s, w, h);
+          g.restore();
+        }
+      }
+    }
+  } else if (pxs < 3) {
     g.fillStyle = `rgb(${sp.avg.join(',')})`; g.globalAlpha = 0.9; g.fillRect(0, 0, tw, th);
   } else {
     for (let j = n[1] - 1; j >= 0; j--) for (let i = 0; i < n[0]; i++) {

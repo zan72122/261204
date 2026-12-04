@@ -164,11 +164,26 @@ export function buildTextures() {
   TEX.clouds = makeClouds(1024, 256, 101);
   // 木もれ日の模様
   {
-    const n1 = fbm(S, 5, 4, 111, 0.55);
+    const n1 = fbm(S, 10, 3, 111, 0.5);
     TEX.dapple = paint(S, (x, y, i) => {
       const v = n1[i];
-      const a = v > 0.56 ? Math.min(1, (v - 0.56) * 9) : 0;
+      const a = v > 0.6 ? Math.min(1, (v - 0.6) * 8) : 0;
       return [255, 236, 190, Math.round(a * 255)];
+    });
+  }
+  // 街灯の光だまり（タイル1枚に1つ、ふちはなめらかに）
+  {
+    const RL = rng(131), L = [];
+    for (let i = 0; i < 4; i++) L.push([RL(), RL(), 0.12 + RL() * 0.14, 0.5 + RL() * 0.5]);
+    TEX.lamps = paint(S, (x, y) => {
+      let a = 0;
+      for (const [lx, ly, lr, la] of L) {
+        let dx = Math.abs(x / S - lx), dy = Math.abs(y / S - ly);
+        dx = Math.min(dx, 1 - dx); dy = Math.min(dy, 1 - dy);
+        const r = Math.sqrt(dx * dx + dy * dy * 1.6) / lr;
+        if (r < 1) a = Math.max(a, (1 - r) * (1 - r) * la);
+      }
+      return [255, 190, 120, Math.round(a * 255)];
     });
   }
   // こうせん（コースティクス）

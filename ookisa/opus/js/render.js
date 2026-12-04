@@ -329,7 +329,7 @@ export class Renderer {
       case 'room': return { tex: 'wood', T: 1.0, multi: false };
       case 'park': return { tex: 'grass', T: 2.5, multi: true, macro: 'fields' };
       case 'street': return { tex: 'asphalt', T: 3, multi: true, macro: 'plaza' };
-      case 'citynight': return { tex: 'asphalt', T: 3, multi: true };
+      case 'citynight': return { tex: 'asphalt', T: 3, multi: true, macro: 'plaza' };
       case 'seaside': return { tex: 'sand', T: 3, multi: true, sea: true };
       case 'plain': return { tex: 'grass', T: 3, multi: true, macro: 'fields' };
       case 'underwater': return { tex: 'sand', T: 3, multi: true };
@@ -453,7 +453,7 @@ export class Renderer {
     const Yh = Math.max(0, cam.Yh);
     if (this.style.set === 'studio' || Yh >= H) return;
     const fl = p.floor;
-    const overlay = (tex, T, alpha, drift, op) => {
+    const overlay = (tex, T, alpha, drift, op, fadePx = 0) => {
       const pat = this.pat(tex), tp = TEX[tex].width;
       g.globalCompositeOperation = op; g.globalAlpha = alpha;
       let Y = Yh + 1;
@@ -463,6 +463,10 @@ export class Renderer {
         const k = cam.s * cam.D / (cam.D + z);
         const dYdz = -cam.eyeY * cam.s * cam.D / Math.pow(cam.D + z, 2);
         const a = k * T / tp, d = dYdz * T / tp;
+        // 模様が小さく見える遠くでは消していく（大きな場面で大きな模様にならないように）
+        const px = k * T;
+        g.globalAlpha = alpha * Math.max(0, Math.min(1, (px - fadePx) / (fadePx * 3)));
+        if (g.globalAlpha <= 0.01) { Y += dy; continue; }
         const e = W / 2 + cam.sx - cam.cx * k + drift * k, f = ym - z * dYdz;
         g.setTransform(a * this.dpr, 0, 0, d * this.dpr, e * this.dpr, f * this.dpr);
         const u0 = (0 - e) / a, u1 = (W - e) / a, v0 = (Y - f) / d, v1 = (Y + dy + 0.6 - f) / d;
@@ -474,7 +478,18 @@ export class Renderer {
       g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
     };
     const sc = Math.max(0.5, cam.Vh * 0.5);
-    if (fl.dapple) overlay('dapple', sc * 1.5, 0.45, Math.sin(this.t * 0.4) * sc * 0.05, 'lighter');
+    // 木もれ日は木の大きさで決まる（場面がどんなに大きくても数mの模様）
+    const Td = Math.min(sc * 1.5, 2.4);
+    if (fl.dapple) {
+      // 木のかげの中に、光のつぶ
+      g.fillStyle = 'rgba(16,24,8,0.2)'; g.fillRect(0, Yh, W, H - Yh);
+    }
+    if (fl.dapple) overlay('dapple', Td, 0.42, Math.sin(this.t * 0.4) * Td * 0.04, 'lighter', 40);
+    // 夕暮れのまち：道に街灯の光だまり（遠くは小さく、つぶつぶに）
+    if (this.style.set === 'citynight') {
+      overlay('lamps', 26, 0.6, 0, 'lighter', 6);
+      if (cam.Vh > 60) overlay('lamps', 190, 0.35, 37, 'lighter', 6);
+    }
     if (fl.caustic) overlay('caustic', sc * 2.2, 0.35 * fl.caustic, this.t * sc * 0.03, 'lighter');
     if (fl.beams) this.drawBeams(g);
   }
@@ -796,6 +811,8 @@ export class Renderer {
     g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     // 肩ごし：手前に大きくぼけた人
     if (p.cam.shoulder && scene.shoulder) scene.shoulder(g, this);
+    // 木もれ日：手前の上に、ピンぼけした葉っぱのかげ
+    if (p.floor.dapple && this.style.set !== 'studio' && this.style.set !== 'room') this.drawCanopy(g);
     // ミニチュア：上下をぼかす
     if (pp.tilt) this.blurBands(g, 0.36, 0.62);
     if (p.cam.macro && !pp.tilt) this.blurBands(g, 0.18, 0.82, 0.6);
@@ -888,6 +905,49 @@ export class Renderer {
     }
     // 図鑑：ものさし
     if (pp.ruler && scene.ruler) scene.ruler(g, this);
+  }
+  drawCanopy(g) {
+    const W = this.W, H = this.H, p = this.style.params;
+    const key = W + 'x' + H + '|' + this.style.seed;
+    if (this.canKey !== key) {
+      this.canKey = key;
+      const f = 0.125, cw = Math.round(W * f), ch = Math.round(H * f);
+      const c = this.canC = mkCanvas(cw, ch), cg = ctx2(c);
+      const R = rng(this.style.seed + 77);
+      const side = R() < 0.5 ? -1 : 1;
+      const dark = rgb([0.07, 0.11, 0.05].map((v, i) => v * p.L.mul[i]));
+      // 枝からたれる葉のかたまり（上のはしの、片がわに寄せる）
+      const c1 = mkCanvas(cw, ch), g1 = ctx2(c1);
+      g1.fillStyle = dark;
+      for (let i = 0; i < 55; i++) {
+        const t = Math.pow(R(), 1.8);
+        const x = side > 0 ? cw * (1 - t * 0.75) : cw * t * 0.75;
+        const y = Math.pow(R(), 1.5) * ch * 0.2 * (1 - t * 0.7);
+        const r = (1 + R() * 2.4) * cw / 128;
+        g1.save(); g1.translate(x, y); g1.rotate(R() * Math.PI);
+        g1.beginPath(); g1.ellipse(0, 0, r * 1.7, r, 0, 0, Math.PI * 2); g1.fill(); g1.restore();
+      }
+      // 小さくしてから広げて、大きくぼかす
+      const c2 = mkCanvas(Math.max(4, Math.round(cw / 4)), Math.max(4, Math.round(ch / 4)));
+      ctx2(c2).drawImage(c1, 0, 0, c2.width, c2.height);
+      cg.drawImage(c2, 0, 0, cw, ch);
+      // 葉のすきまからの光のつぶ（ボケ）
+      cg.globalCompositeOperation = 'lighter';
+      const lc = p.sunCol || [1, 0.95, 0.8];
+      for (let i = 0; i < 14; i++) {
+        const x = R() * cw, y = R() * ch * 0.18;
+        const r = (1.5 + R() * 2.5) * cw / 128;
+        const gr = cg.createRadialGradient(x, y, 0, x, y, r);
+        gr.addColorStop(0, `rgba(${lc.map(v => Math.round(v * 255)).join(',')},0.35)`);
+        gr.addColorStop(1, 'rgba(0,0,0,0)');
+        cg.fillStyle = gr; cg.fillRect(x - r, y - r, r * 2, r * 2);
+      }
+    }
+    g.save();
+    const sway = Math.sin(this.t * 0.5) * W * 0.004;
+    g.globalAlpha = 0.8;
+    g.drawImage(this.canC, sway - W * 0.01, -H * 0.01, W * 1.02, H * 1.02);
+    g.restore();
   }
   blurBands(g, top, bot, amt = 1) {
     const W = this.W, H = this.H;

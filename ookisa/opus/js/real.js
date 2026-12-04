@@ -1002,7 +1002,8 @@ export class Real {
     }
     // こぼれて山になる
     this.drainMass(0.2, 1.4);
-    const hp = Math.min(B.vis.h * 0.5, Math.sqrt(V) * 0.42), R = Math.max(B.vis.w * 0.65, V / hp * 0.55);
+    // 安息角くらいの円すいの山（高さは大きい方の6わりまで）
+    const hp = Math.min(B.vis.h * 0.6, Math.cbrt(3 * V * 0.36 / Math.PI)), R = Math.max(B.vis.w * 0.3, Math.sqrt(3 * V / (Math.PI * hp)));
     const heap = this.heap(0, -B.d * 0.25 - S.d, R, hp);
     void heap;
     this.later(0.2, () => { Snd.rumble(1.5, 0.3); this.fx.dust(0, 0, -B.d * 0.3, R * 0.6, 10); });
@@ -1049,12 +1050,12 @@ export class Real {
     g.closePath();
     g.save();
     g.shadowColor = 'rgba(0,0,0,0.35)'; g.shadowBlur = 12; g.shadowOffsetY = 4;
-    g.fillStyle = rgb(S.spr.avg.map(v => v / 255 * 0.7)); g.fill();
+    g.fillStyle = rgb(S.spr.avg.map(v => v / 255 * 0.8)); g.fill();
     g.restore();
     g.clip();
     const px = cam.s * cam.k(h.z);
     const uw = S.vis.w * px, uh = S.vis.uh * px;
-    const tile = itemTile(S, this.sh.litS, uw * R.dpr, 'grid');
+    const tile = itemTile(S, this.sh.litS, uw * R.dpr, 'pile');
     const pat = g.createPattern(tile.canvas, 'repeat');
     g.translate(X0, Yt);
     g.scale(uw / tile.uw, uh / tile.uh);
@@ -1062,7 +1063,7 @@ export class Real {
     g.fillRect(0, 0, (X1 - X0) / (uw / tile.uw), (Yb - Yt) / (uh / tile.uh) + 2);
     g.setTransform(R.dpr, 0, 0, R.dpr, 0, 0);
     const sh2 = g.createLinearGradient(0, Yt, 0, Yb);
-    sh2.addColorStop(0, 'rgba(255,255,255,0.08)'); sh2.addColorStop(1, 'rgba(0,0,0,0.3)');
+    sh2.addColorStop(0, 'rgba(255,255,255,0.12)'); sh2.addColorStop(1, 'rgba(0,0,0,0.22)');
     g.fillStyle = sh2; g.fillRect(X0, Yt, X1 - X0, Yb - Yt);
     g.restore();
   }
@@ -1241,6 +1242,17 @@ export class Real {
     g.fillStyle = pat;
     g.fillRect(0, tile.canvas.height * 1000 - hh / (uh / tile.uh) - 2, tile.canvas.width, hh / (uh / tile.uh) + 4);
     g.restore();
+    // 細すぎて見えないときは、つみあげのときと同じ光の糸で見せる
+    if (uw < 5) {
+      const a = Math.min(1, (5 - uw) / 3) * 0.8 * (c.alpha == null ? 1 : c.alpha);
+      const dx = Math.sin(c.rot || 0) * hh / 2, dy = Math.cos(c.rot || 0) * hh / 2;
+      g.save(); g.globalCompositeOperation = 'lighter'; g.lineCap = 'round';
+      for (const [w, al] of [[10, 0.12], [5, 0.25], [2, 0.6]]) {
+        g.strokeStyle = `rgba(255,214,120,${al * a})`; g.lineWidth = w;
+        g.beginPath(); g.moveTo(X - dx, Y - dy); g.lineTo(X + dx, Y + dy); g.stroke();
+      }
+      g.restore();
+    }
   }
 
   // ---------- 描画フック ----------

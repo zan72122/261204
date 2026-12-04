@@ -4,6 +4,7 @@
 // mat: rigid / soft / round / liquid / melty / floaty / living
 // kind: object / food / animal / person / vehicle / building / nature
 // pref: その子が主役のときに選ばれやすい観点 h=たかさ w=よこ a=ひろさ v=かさ
+// highView: 写真が上から撮られている物。これが大きく写る場面ではカメラの目の高さを最低これだけ上げる
 // unitH: 積むときの1つぶんの高さ（写真の高さに対する割合）。上面が写っている物は小さくする
 // voice: 読み上げで使うかぞえかた（漢字で書くと読み上げが正しく読む）
 const I = (id, name, counter, w, h, d, vol, mat, kind, o = {}) =>
@@ -24,7 +25,7 @@ export const ITEMS = [
   I('dog', 'いぬ', '匹', 0.65, 0.5, 0.25, 0.012, 'living', 'animal', { ref: ['w', 0.65], pref: 'w', voice: 'わんわん', sound: 'dog' }),
   I('futon', 'おふとん', '枚', 1.0, 0.45, 0.7, 0.3, 'soft', 'object', { ref: ['w', 1.0], unitH: 0.97, pref: 'a', sound: 'soft' }),
   I('girl', 'おんなのこ', '人', 0.38, 1.1, 0.2, 0.019, 'living', 'person', { ref: ['h', 1.1], pref: 'h', voice: 'もう！', sound: 'girl' }),
-  I('bathtub', 'おふろ', '杯', 1.5, 0.6, 0.75, 0.25, 'liquid', 'object', { ref: ['w', 1.5], unitH: 0.8, pref: 'v', container: 1, sound: 'water' }),
+  I('bathtub', 'おふろ', '杯', 1.5, 0.6, 0.75, 0.25, 'liquid', 'object', { ref: ['w', 1.5], unitH: 0.8, pref: 'v', container: 1, highView: 0.25, sound: 'water' }),
   I('man', 'おとこのひと', '人', 0.5, 1.7, 0.3, 0.068, 'living', 'person', { ref: ['h', 1.7], pref: 'h', voice: 'こらー！', sound: 'man' }),
   I('car', 'くるま', '台', 4.4, 1.6, 1.8, 8, 'rigid', 'vehicle', { ref: ['w', 4.4], face: -1, pref: 'w', heavy: 1, drives: 1, sound: 'car' }),
   I('elephant', 'ぞう', '頭', 5.5, 3.2, 2.5, 5.5, 'living', 'animal', { ref: ['h', 3.2], pref: 'h', heavy: 1, voice: 'ぱおーん', sound: 'elephant' }),
@@ -34,7 +35,7 @@ export const ITEMS = [
   I('house', 'おうち', '軒', 9, 7.5, 8, 400, 'rigid', 'building', { ref: ['h', 7.5], pref: 'a', heavy: 1, sound: 'house' }),
   I('whale', 'くじら', '頭', 24, 6, 5, 150, 'living', 'animal', { ref: ['w', 24], face: -1, pref: 'w', heavy: 1, spout: 1, sound: 'whale' }),
   I('shinkansen', 'しんかんせん', '両', 25, 3.7, 3.4, 280, 'rigid', 'vehicle', { ref: ['w', 25], pref: 'w', heavy: 1, drives: 1, fast: 1, flatTop: 1, sound: 'train' }),
-  I('pool', 'プール', '杯', 25, 1.5, 13, 420, 'liquid', 'object', { ref: ['w', 25], unitH: 0.27, pref: 'a', container: 1, flatTop: 1, sound: 'water' }),
+  I('pool', 'プール', '杯', 25, 1.5, 13, 420, 'liquid', 'object', { ref: ['w', 25], unitH: 0.27, pref: 'a', container: 1, flatTop: 1, highView: 0.5, sound: 'water' }),
   I('rocket', 'ロケット', '機', 10, 53, 10, 550, 'rigid', 'vehicle', { ref: ['h', 53], pref: 'h', heavy: 1, flies: 1, sound: 'rocket' }),
   I('dome', 'とうきょうドーム', '個', 216, 56, 216, 1.24e6, 'rigid', 'building', { ref: ['w', 216], unitH: 0.85, pref: 'a', heavy: 1, sound: 'house' }),
   I('tower', 'とうきょうタワー', '本', 95, 333, 95, 1.0e6, 'rigid', 'building', { ref: ['h', 333], pref: 'h', heavy: 1, sound: 'house' }),

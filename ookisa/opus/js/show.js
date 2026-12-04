@@ -1,6 +1,6 @@
 // ひとつの「くらべっこ」：並べ方（4観点）・数え上げ・カメラ・現実への切りかえ
 import { BY_ID, sizeOf, sayNumber } from './catalog.js';
-import { litSprite, pickMip, rgb } from './assets.js';
+import { litSprite, pickMip, rgb, mkCanvas, ctx2 } from './assets.js';
 import { chooseStyle, spriteLight } from './style.js';
 import { Snd, KANA } from './audio.js';
 import { Real } from './real.js';
@@ -242,6 +242,9 @@ export class Show {
     }
     if (this.mode === 'a') { this.eye.eyeK = Math.max(this.eye.eyeK, 0.5); this.eye.eyeAbs = null; this.eye.persp = Math.max(1.2, Math.min(this.eye.persp, 3)); }
     if (this.mode === 'w' && this.place === 'top') this.eye.eyeK = Math.max(this.eye.eyeK, 0.05);
+    // 上から撮った写真の物が大きく写るときは、見下ろす目線にそろえる
+    const hv = Math.max(B.highView || 0, this.nearSame ? (S.highView || 0) : 0);
+    if (hv && !p.cam.under) { this.eye.eyeK = Math.max(this.eye.eyeK, hv); this.eye.eyeAbs = null; }
   }
   safe() {
     const W = this.app.W, H = this.app.H, lb = (this.style.params.post.letterbox || 0) * H;
@@ -491,7 +494,7 @@ export class Show {
     if (this.phase !== 'hold') return false;
     for (const e of this.ents) if (e.pokeT != null) { e.y = e.pokeY; e.pokeT = null; e.sq = 1; }
     if (this.drops) { for (const e of this.drops) this.ents.splice(this.ents.indexOf(e), 1); this.drops.length = 0; }
-    this.phase = 'real'; this.phaseT = 0;
+    this.phase = 'real'; this.phaseT = 0; this.lensFx = null;
     this.real = new Real(this);
     return true;
   }
@@ -576,7 +579,11 @@ export class Show {
     const r = Math.min(150, H * 0.15);
     let f, ax, ay;
     if (realOK) {
-      f = { x: this.colX + this.real.dir * S.vis.h * 1.2, y: S.vis.h * 1.1, z: 0, Vh: S.vis.h * 4.2 };
+      // 地面ちかくに落ちてきた小さい方のまんなかを、ゆっくり追いかけて見せる
+      const low = this.ents.filter(e => e.it === S && !e.hidden && e.y < S.vis.h * 4).map(e => e.x).sort((a, b) => a - b);
+      const tx = low.length ? low[Math.floor(low.length / 2)] : this.colX + this.real.dir * S.vis.h * 1.2;
+      this.lensFx = this.lensFx == null ? tx : this.lensFx + (tx - this.lensFx) * 0.06;
+      f = { x: this.lensFx, y: S.vis.h * 1.6, z: 0, Vh: S.vis.h * 5.5 };
       ax = cam.X(f.x); ay = cam.Y(S.vis.h * 0.3);
     } else if (this.place === 'col') {
       f = { x: this.colX + S.vis.w * 0.35, y: S.vis.h * 1.5, z: 0, Vh: S.vis.h * 3.4 };
@@ -704,19 +711,32 @@ export class Show {
     this._glow = c; return c;
   }
   drawShoulder(g, R) {
-    // 肩ごし：手前に大きくぼけた人のかげ
-    const who = this.B.id === 'girl' || this.S.id === 'girl' ? 'man' : 'girl';
-    const it = BY_ID[who], sp = it.spr;
+    // 肩ごし：手前に大きくぼけた人のかげ（小さく描いて広げる＝ピンぼけ）
     const H = this.app.H, W = this.app.W;
-    const h = H * 1.25, s = h / (sp.box.y1 - sp.box.y0);
-    const lv = sp.base[Math.min(sp.base.length - 1, 4)];
+    if (!this.shC || this.shC.W !== W || this.shC.H !== H) {
+      const who = this.B.id === 'girl' || this.S.id === 'girl' ? 'man' : 'girl';
+      const sp = BY_ID[who].spr, f = 0.08;
+      const c = mkCanvas(Math.round(W * f), Math.round(H * f)), cg = ctx2(c);
+      const k = sp.sil.width / sp.w, bx = sp.box;
+      // 人の高さ = 画面の1.7倍。頭のてっぺんが画面の半分より少し上
+      const h = H * 1.7 * f, s = h / ((bx.y1 - bx.y0) * k);
+      const dir = this.dirShoulder = this.place === 'col' ? 1 : (this.seed % 2) ? 1 : -1; // 小さい方の列にかぶらない側
+      cg.save();
+      if (dir > 0) { cg.translate(c.width, 0); cg.scale(-1, 1); }
+      cg.translate(W * 0.07 * f, H * 0.42 * f);
+      cg.drawImage(sp.sil, -(bx.x0 + (bx.x1 - bx.x0) * 0.5) * k * s, -bx.y0 * k * s, sp.sil.width * s, sp.sil.height * s);
+      cg.restore();
+      cg.globalCompositeOperation = 'source-atop';
+      const lc = this.style.params.L.mul;
+      cg.fillStyle = rgb(lc.map(v => 0.05 * v));
+      cg.fillRect(0, 0, c.width, c.height);
+      cg.globalCompositeOperation = 'source-over';
+      this.shC = { c, W, H };
+    }
     g.save();
-    g.globalAlpha = 0.92;
-    g.translate(-W * 0.02, H * 0.55);
-    g.filter = 'none';
-    g.drawImage(lv, -sp.box.x0 * s - (sp.box.x1 - sp.box.x0) * s * 0.55, -sp.box.y0 * s, sp.w * s, sp.h * s);
-    g.globalCompositeOperation = 'source-atop';
-    g.fillStyle = 'rgba(10,12,16,0.55)'; g.fillRect(-W, -H, W * 3, H * 3);
+    g.globalAlpha = 0.93;
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(this.shC.c, 0, 0, W, H);
     g.restore();
   }
   drawRuler(g, R) {
