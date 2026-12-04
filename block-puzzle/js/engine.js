@@ -47,7 +47,9 @@
     PLATE_SPEED: 1.2,     // スイッチが沈む・戻る速さ（マス/秒）
     WIND_SPEED: 2.2,      // 風で流される速さ（マス/秒）。速すぎない
     WIND_AGAINST: 1.2,    // 軽い体が風に向かって歩くときの最高の速さ（風より遅いので、少しずつ流される）
-    STEP_SMALL: 0.4       // 重さの面だけ：この高さまでの小さな段差は歩いて乗りこえる（沈んだスイッチ・動く座席のふち）
+    STEP_SMALL: 0.4,      // 重さの面だけ：この高さまでの小さな段差は歩いて乗りこえる（沈んだスイッチ・動く座席のふち）
+    // 第5拡張（BRIEF5）：絵の具の泉
+    PAINT_OVERLAP: 0.3    // 泉に「乗っている」とみなす重なり幅（1マスでも乗れば身体まるごと塗り替わる）
   };
   CFG.JUMP_V = Math.sqrt(2 * CFG.G_UP * CFG.JUMP_HEIGHT);
 
@@ -71,16 +73,19 @@
   // 記号: '#' 壁 / '.' 空 / 'P' 主人公 / 'G' 緑ゴール / 英小文字 ブロック（同じ文字は同じブロック）
   // 第3拡張： 数字 '1'〜'9' 壁パネル（同じ数字は同じ1枚） / 英大文字（P・G 以外）型のマス（空きマスとして扱う）
   //           def.molds = { 型の文字: 'パネルの数字' } で、型とパネルを対にする
-  // 第4拡張： '<' シーソーの左の座席 / '>' 右の座席（つり合ったときの位置） / '^' シーソーの支点（固い）
+  // 第4拡張： '<' シーソーの左の座席 / '>' 右の座席（つり合ったときの位置。def.seesaw.start があれば、はじめの位置） / '^' シーソーの支点（固い）
   //           '_' 重さスイッチの板 / '|' 扉（スイッチが押されている間だけ開く）
-  //           def.seesaw = { range }、def.switch = { need: 必要な重さ }、def.wind = [{ x0, y0, x1, y1, dir, min }]
+  //           def.seesaw = { range, start }、def.switch = { need: 必要な重さ }、def.wind = [{ x0, y0, x1, y1, dir, min }]
+  // 第5拡張： def.paints = { 英大文字: '色' } の文字は「絵の具の泉」（床の一部で固い。上に乗ると、その色に塗り替わる）
+  //           def.exit = { size: マス数, color: '色', shape: '型の文字' }（ちょうど判定のゴール。書いた条件をすべて満たす体だけが入れる）
+  //           shape の型の文字は、その形の体がゴールに触れるときにいる場所に置く（絵だけ。パネルは要らない）
   function parseLevel(def) {
     var rows = def.map;
     var H = rows.length, W = rows[0].length;
     var grid = new Uint8Array(W * H);
     var pieceCells = {};
     var panelCells = {}, moldCells = {};
-    var panL = [], panR = [], pivot = null, plate = [], gates = [];
+    var panL = [], panR = [], pivot = null, plate = [], gates = [], fountains = [];
     var spawn = null, goal = null;
     for (var y = 0; y < H; y++) {
       if (rows[y].length !== W) throw new Error('level ' + def.id + ': row ' + y + ' has width ' + rows[y].length + ' (expected ' + W + ')');
@@ -91,6 +96,7 @@
         else if (ch === 'G') goal = { x: x, y: y };
         else if (ch >= 'a' && ch <= 'z') (pieceCells[ch] = pieceCells[ch] || []).push([x, y]);
         else if (ch >= '1' && ch <= '9') { grid[y * W + x] = 2; (panelCells[ch] = panelCells[ch] || []).push([x, y]); }
+        else if (def.paints && def.paints[ch]) { grid[y * W + x] = 5; fountains.push({ x: x, y: y, color: def.paints[ch] }); }
         else if (ch >= 'A' && ch <= 'Z') (moldCells[ch] = moldCells[ch] || []).push([x, y]);
         else if (ch === '<') panL.push([x, y]);
         else if (ch === '>') panR.push([x, y]);
@@ -130,9 +136,21 @@
     if ((panL.length || panR.length) && (!panL.length || !panR.length || !pivot)) throw new Error('level ' + def.id + ': seesaw needs < > ^');
     if (plate.length && !(def.switch && def.switch.need > 0)) throw new Error('level ' + def.id + ': switch needs def.switch.need');
     if (gates.length && !plate.length) throw new Error('level ' + def.id + ': door needs a switch');
+    // ちょうど判定のゴール
+    var exit = null;
+    if (def.exit) {
+      exit = { size: def.exit.size || 0, color: def.exit.color || null, shape: null };
+      if (def.exit.shape) {
+        var sc = moldCells[def.exit.shape];
+        if (!sc) throw new Error('level ' + def.id + ': exit shape ' + def.exit.shape + ' has no cells');
+        exit.shape = { letter: def.exit.shape, cells: sc, key: shapeKey(sc) };
+        if (exit.size && exit.size !== sc.length) throw new Error('level ' + def.id + ': exit size and shape disagree');
+      }
+    }
     return {
       W: W, H: H, grid: grid, blocks: blocks, spawn: spawn, goal: goal, heroColor: def.heroColor || 'yellow', panels: panels,
-      seesaw: panL.length ? { left: panL, right: panR, pivot: pivot } : null, plate: plate.length ? plate : null, gates: gates
+      seesaw: panL.length ? { left: panL, right: panR, pivot: pivot } : null, plate: plate.length ? plate : null, gates: gates,
+      fountains: fountains, exit: exit
     };
   }
 
@@ -256,7 +274,14 @@
     this.clearT = 0;
     this.finished = false;
     this._relCache = null;
-    this.stats = { merges: 0, detaches: 0, respawns: 0, jumps: 0, transfers: 0, pushes: 0, breaks: 0, bounces: 0, gates: 0 };
+    this.stats = { merges: 0, detaches: 0, respawns: 0, jumps: 0, transfers: 0, pushes: 0, breaks: 0, bounces: 0, gates: 0, paints: 0 };
+    this._refusing = false;
+    // 第5拡張：絵の具の泉（マスの番号 → 色）
+    this.fountains = L.fountains;
+    this.exit = L.exit;
+    this.exitMatched = false;
+    this.paintAt = {};
+    for (var fi = 0; fi < L.fountains.length; fi++) this.paintAt[L.fountains[fi].y * L.W + L.fountains[fi].x] = L.fountains[fi].color;
     // 第4拡張：動く床（シーソーの座席・スイッチの板）、扉、風
     this.platforms = [];
     this.seesaw = null;
@@ -265,6 +290,14 @@
       var pr = { kind: 'pan', side: 1, cells: L.seesaw.right, off: 0, ignoreGrid: false };
       this.seesaw = { left: pl, right: pr, pivot: L.seesaw.pivot, d: 0, v: 0, wl: 0, wr: 0,
         range: (this.def.seesaw && this.def.seesaw.range) || CFG.SEESAW_RANGE };
+      // 第5拡張：はじめの傾き（def.seesaw.start。正なら左の座席が下がった形から始まる）。決まりは変わらない。
+      // このときの地図の '<' '>' は、はじめの位置に描く（つり合ったときの位置は、そこから start だけずれたところ）
+      var s0 = (this.def.seesaw && this.def.seesaw.start) || 0;
+      if (s0) {
+        pl.cells = pl.cells.map(function (c) { return [c[0], c[1] - s0]; }); pl.off = s0;
+        pr.cells = pr.cells.map(function (c) { return [c[0], c[1] + s0]; }); pr.off = -s0;
+        this.seesaw.d = s0;
+      }
       this.platforms.push(pl, pr);
     }
     this.sw = null;
@@ -545,9 +578,10 @@
 
     this.stepBlocks(dt);
     this.updateArming();
+    if (this.fountains.length) this.checkPaint();
     this.checkMerges();
     this.checkPanels(input.dir && input.held ? input.dir : dir);
-    this.checkGoal();
+    this.checkGoal(input.dir && input.held ? input.dir : dir);
     this.checkPit();
     this.decayOffsets(dt);
   };
@@ -1278,8 +1312,91 @@
     return true;
   };
 
-  World.prototype.checkGoal = function () {
+  /* ---------- 第5拡張：絵の具の泉（身体の色ぬりかえ） ---------- */
+  // このマスたちが乗っている泉の色（いちばん広く乗っている泉。乗っていなければ null）
+  World.prototype.paintUnder = function (cells) {
+    var best = null, bestOv = 0;
+    for (var i = 0; i < cells.length; i++) {
+      var bx = cells[i][0], by = cells[i][1] + 1, r = Math.round(by);
+      if (Math.abs(by - r) > CFG.TOUCH || r < 0 || r >= this.H) continue;
+      for (var c = Math.floor(bx); c <= Math.floor(bx) + 1; c++) {
+        var col = this.paintAt[r * this.W + c];
+        if (!col) continue;
+        var ov = Math.min(bx + 1, c + 1) - Math.max(bx, c);
+        if (ov >= CFG.PAINT_OVERLAP && ov > bestOv) { bestOv = ov; best = col; }
+      }
+    }
+    return best;
+  };
+
+  // 泉に乗っている身体・ブロックを塗り替える。身体はつながっているマスまるごと（いつも単色）
+  World.prototype.checkPaint = function () {
+    var b = this.body;
+    var c = this.paintUnder(this.bodyAbs());
+    if (c && c !== b.color) {
+      var from = b.color;
+      b.color = c;
+      for (var i = 0; i < b.pieces.length; i++) b.pieces[i].color = c;
+      this.stats.paints++;
+      var bb = this.bodyBounds();
+      this.emit('paint', { target: 'body', color: c, from: from, x: b.x + (bb.minx + bb.maxx + 1) / 2, y: b.y + bb.maxy + 1, cells: this.bodyAbs() });
+      // 違う色になったので、くっついていた「外した直後」のブロックとも、はなれれば合体できるようになる（決まりは今までどおり）
+    }
+    for (var k = 0; k < this.blocks.length; k++) {
+      var B = this.blocks[k];
+      var cb = this.paintUnder(this.blockAbs(B));
+      if (!cb || cb === B.color) continue;
+      var fromB = B.color;
+      B.color = cb;
+      (B.parts || []).forEach(function (p) { p.color = cb; });
+      this.stats.paints++;
+      var minx = Infinity, maxx = -Infinity, maxy = -Infinity;
+      B.cells.forEach(function (q) { minx = Math.min(minx, q[0]); maxx = Math.max(maxx, q[0]); maxy = Math.max(maxy, q[1]); });
+      this.emit('paint', { target: 'block', id: B.id, color: cb, from: fromB, x: B.x + (minx + maxx + 1) / 2, y: B.y + maxy + 1, cells: this.blockAbs(B) });
+    }
+  };
+
+  // ちょうど判定：ゴールの条件（大きさ・色・形）を今の体がすべて満たしているか。条件のないゴールはいつでも入れる
+  World.prototype.exitOk = function () {
+    var X = this.exit;
+    if (!X) return true;
+    var rel = this.bodyRel();
+    if (X.size && rel.length !== X.size) return false;
+    if (X.color && this.body.color !== X.color) return false;
+    if (X.shape && shapeKey(rel) !== X.shape.key) return false;
+    return true;
+  };
+
+  World.prototype.checkGoal = function (dir) {
     var ov = contactOverlap(this.bodyAbs(), [[this.goal.x, this.goal.y]]);
+    if (this.exit) {
+      var okNow = this.exitOk();
+      if (okNow !== this.exitMatched) { this.exitMatched = okNow; this.emit(okNow ? 'exitMatch' : 'exitUnmatch', {}); }
+      if (ov >= CFG.GOAL_OVERLAP && !okNow) {
+        // 条件に合わない体は入れない：ゴールは固いまま。横から押し当たったら、パネルと同じように少し跳ね返す
+        var b = this.body, gx = this.goal.x, side = 0;
+        var ba = this.bodyAbs();
+        for (var i = 0; i < ba.length; i++) {
+          var ovy = Math.min(ba[i][1] + 1, this.goal.y + 1) - Math.max(ba[i][1], this.goal.y);
+          if (ovy < CFG.PANEL_OVERLAP) continue;
+          if (Math.abs(gx - (ba[i][0] + 1)) <= CFG.TOUCH) side = 1;
+          else if (Math.abs(ba[i][0] - (gx + 1)) <= CFG.TOUCH) side = -1;
+        }
+        if (side !== 0 && dir === side && !b.knock && b.bounceCool <= 0) {
+          b.knock = { dir: -side, left: CFG.KNOCK_DIST, ground: b.grounded ? b.y : null };
+          b.vx = 0;
+          if (b.grounded) { b.vy = -CFG.KNOCK_HOP; b.grounded = false; b.coyote = 0; }
+          b.bounceCool = CFG.BOUNCE_COOL;
+          this.stats.bounces++;
+          this.emit('goalRefuse', { side: side, x: b.x, y: b.y, size: this.bodyRel().length, color: b.color });
+        } else if (!this._refusing) {
+          this.emit('goalRefuse', { side: 0, x: b.x, y: b.y, size: this.bodyRel().length, color: b.color });
+        }
+        this._refusing = true;
+        return;
+      }
+      this._refusing = ov >= CFG.GOAL_OVERLAP && !okNow;
+    }
     if (ov >= CFG.GOAL_OVERLAP) {
       this.state = 'clear';
       this.clearT = 0;

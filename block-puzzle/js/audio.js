@@ -86,7 +86,7 @@
     armed: function () { tone('sine', 1400, 1400, 0.05, 0.03); },
     // 乗り移り：ふわっと上がる音（色ごとに少し高さを変える）。黄色に戻るときは温かい和音
     transfer: function (color, home) {
-      var base = color === 'blue' ? 587.33 : 523.25;
+      var base = color === 'blue' ? 587.33 : color === 'red' ? 659.25 : 523.25;
       noise(0.22, 0.05, 900, 4200);
       tone('sine', base * 0.5, base * 1.5, 0.2, 0.16);
       tone('triangle', base * 1.5, base * 1.5, 0.22, 0.18, 0.12);
@@ -104,6 +104,15 @@
     boing: function () { tone('sine', 300, 140, 0.16, 0.2); tone('triangle', 520, 380, 0.09, 0.05, 0.02); },
     ping: function () { tone('sine', 1320, 1320, 0.12, 0.05); tone('sine', 1980, 1980, 0.16, 0.035, 0.07); },
     notransfer: function () { tone('sine', 260, 230, 0.07, 0.08); tone('sine', 230, 260, 0.07, 0.06, 0.07); },
+    // 第5拡張：泉で塗り替わる（とぷん＋泡が2つ3つのぼる音。色ごとに少し高さを変える。ブロックは小さく）
+    splash: function (color, small) {
+      var base = color === 'blue' ? 587.33 : color === 'red' ? 659.25 : 523.25, v = small ? 0.5 : 1;
+      noise(0.18, 0.07 * v, 1600, 300);
+      tone('sine', base * 0.35, base * 0.9, 0.12, 0.2 * v);
+      tone('sine', base * 1.2, base * 1.9, 0.06, 0.09 * v, 0.09);
+      tone('sine', base * 1.5, base * 2.3, 0.05, 0.07 * v, 0.16);
+      if (!small) tone('sine', base * 1.8, base * 2.8, 0.05, 0.06, 0.23);
+    },
     // 第4拡張：シーソーがきしむ（傾く向きで少し高さを変える）／止まって、ごとん
     creak: function (dir) {
       var f = dir === 0 ? 120 : dir < 0 ? 105 : 135;

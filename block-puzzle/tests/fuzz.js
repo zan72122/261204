@@ -12,6 +12,10 @@
  *  - スイッチの板は 0〜沈む深さの間、扉は「閉＝固いマス」と食い違わない
  *  - シーソー・風・扉だけで体の形が変わらない（形が変わるのは合体・はずし・乗り移り・やり直しのときだけ）
  *  - ブロックの総マス数が変わらない
+ * も確かめる。第5拡張（絵の具の泉）の面では、さらに
+ *  - 体・ブロックの色はいつも 黄・青・赤 のどれか。体にくっついているブロック、ブロックの部品も、みな同じ色（いつも単色）
+ *  - 塗り替えだけで体の形やマス数が変わらない（形が変わるのは合体・はずし・乗り移り・やり直しのときだけ）
+ *  - 意志（目）はいつもちょうど1つ
  * も確かめる。実行: node block-puzzle/tests/fuzz.js [秒数] [シード数]
  */
 'use strict';
@@ -56,7 +60,8 @@ LEVELS.forEach(function (def) {
     var w = new Engine.World(def);
     var dir = 0, held = false, hold = 0;
     var stats = { clears: 0 };
-    var colorful = !!def.colors;
+    var colorful = !!def.colors || !!def.paints;
+    var painty = !!def.paints;
     var weighty = w.weightMode;
     var cells0 = totalCells(w);
     for (var i = 0; i < SECONDS / DT; i++) {
@@ -77,7 +82,7 @@ LEVELS.forEach(function (def) {
         if (r() < 0.004) input.transfer = true;
       }
       var unbroken0 = w.panels.filter(function (P) { return !P.broken; }).length;
-      var shape0 = weighty ? Engine.shapeKey(w.bodyRel()) : null;
+      var shape0 = (weighty || painty) ? Engine.shapeKey(w.bodyRel()) : null;
       var det0 = w.stats.detaches, resp0 = w.stats.respawns;
       w.step(DT, input);
       var evs = w.drainEvents();
@@ -122,6 +127,19 @@ LEVELS.forEach(function (def) {
         if (!reshaped && Engine.shapeKey(w.bodyRel()) !== shape0) wmsg = 'SHAPE CHANGED WITHOUT MERGE/DETACH/TRANSFER';
         if (wmsg) { console.log(wmsg + ' L' + def.id + ' seed' + seed + ' t=' + w.time.toFixed(2)); problems++; break; }
       }
+      if (painty && !w.finished) {
+        var cmsg = null, OK = { yellow: 1, blue: 1, red: 1 };
+        if (!OK[w.body.color]) cmsg = 'BAD BODY COLOR ' + w.body.color;
+        w.blocks.forEach(function (B) {
+          if (!OK[B.color]) cmsg = 'BAD BLOCK COLOR ' + B.color;
+          (B.parts || []).forEach(function (pc) { if (pc.color !== B.color) cmsg = 'PART COLOR ' + pc.color + ' on ' + B.color + ' block'; });
+        });
+        var painted = evs.some(function (e) { return e.type === 'paint'; });
+        var reshaped5 = evs.some(function (e) { return e.type === 'merge' || e.type === 'detach' || e.type === 'transfer' || e.type === 'respawn'; });
+        if (painted && !reshaped5 && Engine.shapeKey(w.bodyRel()) !== shape0) cmsg = 'PAINT CHANGED THE SHAPE';
+        if (totalCells(w) !== cells0) cmsg = 'CELL COUNT ' + totalCells(w) + ' != ' + cells0;
+        if (cmsg) { console.log(cmsg + ' L' + def.id + ' seed' + seed + ' t=' + w.time.toFixed(2)); problems++; break; }
+      }
       if (w.finished) { stats.clears++; w.reset(); continue; }
 
       var b = w.body;
@@ -156,7 +174,8 @@ LEVELS.forEach(function (def) {
     console.log('L' + def.id + ' seed' + seed + ': ok  (merges=' + w.stats.merges + ' detaches=' + w.stats.detaches + ' respawns=' + w.stats.respawns +
       (colorful ? ' transfers=' + w.stats.transfers + ' pushes=' + w.stats.pushes : '') +
       (w.panels.length ? ' breaks=' + w.stats.breaks + ' bounces=' + w.stats.bounces : '') +
-      (weighty ? ' gates=' + w.stats.gates + (w.seesaw ? ' d=' + w.seesaw.d.toFixed(2) : '') : '') + ' clears=' + stats.clears + ')');
+      (weighty ? ' gates=' + w.stats.gates + (w.seesaw ? ' d=' + w.seesaw.d.toFixed(2) : '') : '') +
+      (painty ? ' paints=' + w.stats.paints : '') + ' clears=' + stats.clears + ')');
   }
 });
 console.log(problems === 0 ? '\nFUZZ OK' : '\n' + problems + ' PROBLEMS');
