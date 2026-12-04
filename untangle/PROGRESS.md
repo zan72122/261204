@@ -124,7 +124,7 @@ untangle/
 
 ### 確認できていないこと
 - 実機の iPad Pro 2020（Safari）での実際のフレームレートと音の鳴り方。ヘッドレス環境はソフトウェア描画で数fpsしか出ないため、速さの評価はできていない（`?dpr=1` などで解像度を固定して試せる）。
-- GitHub Pages 上での表示。この環境からは github.io に接続できないため未確認。
+- GitHub Pages 上での表示そのもの。Actions の「pages build and deployment」と github-pages 環境へのデプロイが成功したことは GitHub API で確認したが、この環境からは github.io に接続できないため、ページを開いての確認はできていない。
 
 ### 遊び方の URL
 - GitHub Pages（main に入った後）：https://zan72122.github.io/261204/untangle/ ／ ルートのタイル一覧：https://zan72122.github.io/261204/
