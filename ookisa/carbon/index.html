@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>おおきさくらべ</title>
+  <link rel="stylesheet" href="./styles.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three.module.js",
+        "three/addons/": "./vendor/addons/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="app">
+    <canvas id="stage-canvas"></canvas>
+
+    <!-- Top HUD: Pair Slots (Left), 4 Perspectives (Center), Magic Star & Replay (Right) -->
+    <header class="hud-top">
+      <!-- Selected Pair Slots & Order Swap -->
+      <div class="pair-dock" aria-label="えらんだ2つ">
+        <button id="slot-first" class="pair-slot active-slot" type="button" title="1つめ">
+          <span class="slot-dot">1</span>
+          <img id="slot-first-img" alt="" />
+        </button>
+
+        <button id="btn-swap-order" class="icon-pill swap-btn" type="button" title="じゅんばんを いれかえる">
+          <svg viewBox="0 0 36 36" aria-hidden="true">
+            <path d="M7 13h18l-4-4m4 4l-4 4M29 23H11l4-4m-4 4l4 4" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+
+        <button id="slot-second" class="pair-slot" type="button" title="2つめ">
+          <span class="slot-dot">2</span>
+          <img id="slot-second-img" alt="" />
+        </button>
+
+        <button id="btn-same-stack" class="icon-pill same-btn" type="button" title="おなじものを つむ">
+          <svg viewBox="0 0 36 36" aria-hidden="true">
+            <rect x="10" y="20" width="16" height="9" rx="3" fill="currentColor" opacity="0.85"/>
+            <rect x="10" y="8" width="16" height="9" rx="3" fill="currentColor"/>
+          </svg>
+        </button>
+      </div>
+
+      <!-- 4 Size Perspectives (No text needed: Height / Width / Area / Volume pictograms) -->
+      <nav class="perspective-bar" aria-label="おおきさの みかた">
+        <button class="persp-btn is-active" data-persp="height" type="button" title="たかさ">
+          <span class="flip-sparkle" hidden>★</span>
+          <svg viewBox="0 0 48 48" aria-hidden="true">
+            <rect x="10" y="31" width="14" height="10" rx="3" fill="currentColor"/>
+            <rect x="10" y="19" width="14" height="10" rx="3" fill="currentColor" opacity="0.85"/>
+            <rect x="10" y="7" width="14" height="10" rx="3" fill="currentColor" opacity="0.7"/>
+            <path d="M35 40V9m0 0l-6 6m6-6l6 6" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+
+        <button class="persp-btn" data-persp="width" type="button" title="よこはば">
+          <span class="flip-sparkle" hidden>★</span>
+          <svg viewBox="0 0 48 48" aria-hidden="true">
+            <rect x="6" y="13" width="10" height="14" rx="3" fill="currentColor"/>
+            <rect x="19" y="13" width="10" height="14" rx="3" fill="currentColor" opacity="0.85"/>
+            <rect x="32" y="13" width="10" height="14" rx="3" fill="currentColor" opacity="0.7"/>
+            <path d="M8 36h32M8 36l5-5m-5 5l5 5M40 36l-5-5m5 5l-5 5" fill="none" stroke="currentColor" stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+
+        <button class="persp-btn" data-persp="area" type="button" title="ひろさ（めんせき）">
+          <span class="flip-sparkle" hidden>★</span>
+          <svg viewBox="0 0 48 48" aria-hidden="true">
+            <g transform="translate(24 25) scale(1 0.62) rotate(45) translate(-16 -16)">
+              <rect x="0" y="0" width="14" height="14" rx="2.5" fill="currentColor"/>
+              <rect x="17" y="0" width="14" height="14" rx="2.5" fill="currentColor" opacity="0.85"/>
+              <rect x="0" y="17" width="14" height="14" rx="2.5" fill="currentColor" opacity="0.85"/>
+              <rect x="17" y="17" width="14" height="14" rx="2.5" fill="currentColor" opacity="0.7"/>
+            </g>
+          </svg>
+        </button>
+
+        <button class="persp-btn" data-persp="volume" type="button" title="かさ（たいせき）">
+          <span class="flip-sparkle" hidden>★</span>
+          <svg viewBox="0 0 48 48" aria-hidden="true">
+            <path d="M24 6l16 8.5v19L24 42 8 33.5v-19L24 6z" fill="currentColor" opacity="0.28" stroke="currentColor" stroke-width="3.2" stroke-linejoin="round"/>
+            <path d="M8 14.5L24 23l16-8.5M24 23v19" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="19" cy="16" r="3" fill="currentColor"/>
+            <circle cx="29" cy="16" r="3" fill="currentColor"/>
+            <circle cx="24" cy="29" r="3" fill="currentColor"/>
+          </svg>
+        </button>
+      </nav>
+
+      <!-- Magic Star (Unreal <-> Reality Toggle) + Replay / Camera Helpers -->
+      <div class="magic-dock">
+        <button id="btn-zoom" class="icon-pill util-btn" type="button" title="ちかくで みる">
+          <svg viewBox="0 0 36 36" aria-hidden="true">
+            <circle cx="16" cy="16" r="8.5" fill="none" stroke="currentColor" stroke-width="3.4"/>
+            <path d="M22.5 22.5L30 30" stroke="currentColor" stroke-width="3.8" stroke-linecap="round"/>
+          </svg>
+        </button>
+
+        <button id="btn-sound" class="icon-pill util-btn" type="button" title="おと">
+          <svg id="icon-sound-on" viewBox="0 0 36 36" aria-hidden="true">
+            <path d="M7 14h6l7-6v20l-7-6H7z" fill="currentColor"/>
+            <path d="M24 12.5a7 7 0 010 11M27.5 9a12 12 0 010 18" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"/>
+          </svg>
+          <svg id="icon-sound-off" viewBox="0 0 36 36" aria-hidden="true" hidden>
+            <path d="M7 14h6l7-6v20l-7-6H7z" fill="currentColor" opacity="0.6"/>
+            <path d="M23 13l8 10m0-10l-8 10" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round"/>
+          </svg>
+        </button>
+
+        <button id="btn-replay" class="icon-pill replay-btn" type="button" title="もういちど ためす">
+          <svg viewBox="0 0 36 36" aria-hidden="true">
+            <path d="M27 18a9 9 0 11-2.6-6.4M27 7v6h-6" fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+
+        <button id="btn-magic-star" class="magic-star-btn is-magic" type="button" title="まほうのほし（まほう ⇔ ほんとう）">
+          <span class="star-halo"></span>
+          <svg class="star-svg" viewBox="0 0 64 64" aria-hidden="true">
+            <path d="M32 5l7.9 16.2 17.8 2.6-12.9 12.5 3.1 17.7L32 45.6 16.1 54l3.1-17.7L6.3 23.8l17.8-2.6L32 5z" />
+          </svg>
+          <span class="star-sparkles" aria-hidden="true">✦</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Bottom Item Shelf: Category Pictogram Filters + Surprise Dice + 29 3D Sculpted Items -->
+    <section class="shelf-wrap" aria-label="ものえらび">
+      <div class="category-strip">
+        <button class="cat-btn is-active" data-cat="all" type="button" title="ぜんぶ">
+          <svg viewBox="0 0 32 32"><circle cx="10" cy="10" r="5" fill="currentColor"/><circle cx="22" cy="10" r="5" fill="currentColor" opacity="0.8"/><circle cx="10" cy="22" r="5" fill="currentColor" opacity="0.8"/><circle cx="22" cy="22" r="5" fill="currentColor" opacity="0.65"/></svg>
+        </button>
+        <button class="cat-btn" data-cat="tiny_food" type="button" title="ちいさいもの・たべもの">
+          <svg viewBox="0 0 32 32"><path d="M16 7c5 0 8 4 7 10-1 6-4.5 10-7 10s-6-4-7-10c-1-6 2-10 7-10z" fill="currentColor"/><path d="M13 7l3-4 3 4" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg>
+        </button>
+        <button class="cat-btn" data-cat="living" type="button" title="いきもの・ひと">
+          <svg viewBox="0 0 32 32"><circle cx="9" cy="12" r="3.2" fill="currentColor"/><circle cx="16" cy="9.5" r="3.2" fill="currentColor"/><circle cx="23" cy="12" r="3.2" fill="currentColor"/><ellipse cx="16" cy="20.5" rx="6.8" ry="5.5" fill="currentColor"/></svg>
+        </button>
+        <button class="cat-btn" data-cat="daily_ride" type="button" title="のりもの・みぢかなもの">
+          <svg viewBox="0 0 32 32"><rect x="4" y="13" width="24" height="9" rx="4" fill="currentColor"/><path d="M8 13l3-5h10l3 5" fill="currentColor" opacity="0.8"/><circle cx="10" cy="23" r="3.5" fill="#1d2430"/><circle cx="22" cy="23" r="3.5" fill="#1d2430"/></svg>
+        </button>
+        <button class="cat-btn" data-cat="giant" type="button" title="おおきなたてもの・そら">
+          <svg viewBox="0 0 32 32"><path d="M16 4l7 24H9L16 4z" fill="currentColor"/><rect x="11" y="16" width="10" height="3" rx="1" fill="#fff"/></svg>
+        </button>
+
+        <button id="btn-random-pair" class="cat-btn surprise-btn" type="button" title="びっくりおまかせ">
+          <svg viewBox="0 0 32 32"><rect x="5" y="5" width="22" height="22" rx="5" fill="currentColor"/><circle cx="11" cy="11" r="2.2" fill="#1d2430"/><circle cx="16" cy="16" r="2.2" fill="#1d2430"/><circle cx="21" cy="21" r="2.2" fill="#1d2430"/><circle cx="21" cy="11" r="2.2" fill="#1d2430"/><circle cx="11" cy="21" r="2.2" fill="#1d2430"/></svg>
+        </button>
+      </div>
+
+      <div id="item-tray" class="item-tray"></div>
+    </section>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
