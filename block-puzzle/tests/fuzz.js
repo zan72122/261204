@@ -3,7 +3,11 @@
  *  - 体やブロックが壁・互いにめり込まない
  *  - 座標が NaN/Infinity にならない
  *  - 体の形がつながっている
- * ことを確かめる。実行: node block-puzzle/tests/fuzz.js [秒数] [シード数]
+ * ことを確かめる。拡張の新面では、でたらめなタップ（乗り移り）と乗り移りキーも混ぜて
+ *  - ブロックの総マス数が変わらない（乗り移り・合体・はずしで増えたり減ったりしない）
+ *  - 体にくっついているブロックは、すべて体と同じ色（違う色とは合体しない）
+ *  - 意志（目）はいつもちょうど1つ（主人公の黄色は、体かブロックのどちらか1つだけ）
+ * も確かめる。実行: node block-puzzle/tests/fuzz.js [秒数] [シード数]
  */
 'use strict';
 var Engine = require('../js/engine.js');
@@ -34,6 +38,12 @@ function connected(rel) {
   return Object.keys(seen).length === rel.length;
 }
 
+function totalCells(w) {
+  var n = w.bodyRel().length;
+  w.blocks.forEach(function (B) { n += B.cells.length; });
+  return n;
+}
+
 var problems = 0;
 LEVELS.forEach(function (def) {
   for (var seed = 1; seed <= SEEDS; seed++) {
@@ -41,6 +51,8 @@ LEVELS.forEach(function (def) {
     var w = new Engine.World(def);
     var dir = 0, held = false, hold = 0;
     var stats = { clears: 0 };
+    var colorful = !!def.colors;
+    var cells0 = totalCells(w);
     for (var i = 0; i < SECONDS / DT; i++) {
       if (hold <= 0) {
         var p = r();
@@ -50,6 +62,14 @@ LEVELS.forEach(function (def) {
       }
       hold -= DT;
       var input = { dir: dir, held: held, jump: r() < 0.012, detach: r() < 0.004 };
+      if (colorful) {
+        // でたらめなタップ：半分は体のまわり、半分は画面のどこか
+        if (r() < 0.01) {
+          var near = r() < 0.5;
+          input.tap = near ? { x: w.body.x + (r() * 6 - 2.5), y: w.body.y + (r() * 6 - 2.5) } : { x: r() * w.W, y: r() * w.H };
+        }
+        if (r() < 0.004) input.transfer = true;
+      }
       w.step(DT, input);
       w.drainEvents();
       if (w.finished) { stats.clears++; w.reset(); continue; }
@@ -72,8 +92,17 @@ LEVELS.forEach(function (def) {
         }
       }
       if (bad) { problems++; break; }
+      if (colorful) {
+        var msg = null;
+        if (totalCells(w) !== cells0) msg = 'CELL COUNT ' + totalCells(w) + ' != ' + cells0;
+        b.pieces.forEach(function (pc) { if (pc.color !== b.color) msg = 'PIECE COLOR ' + pc.color + ' on ' + b.color + ' body'; });
+        var heroes = (b.hero ? 1 : 0) + w.blocks.filter(function (B) { return B.hero; }).length;
+        if (heroes !== 1) msg = 'HERO COUNT ' + heroes;
+        if (msg) { console.log(msg + ' L' + def.id + ' seed' + seed + ' t=' + w.time.toFixed(2)); problems++; break; }
+      }
     }
-    console.log('L' + def.id + ' seed' + seed + ': ok  (merges=' + w.stats.merges + ' detaches=' + w.stats.detaches + ' respawns=' + w.stats.respawns + ' clears=' + stats.clears + ')');
+    console.log('L' + def.id + ' seed' + seed + ': ok  (merges=' + w.stats.merges + ' detaches=' + w.stats.detaches + ' respawns=' + w.stats.respawns +
+      (colorful ? ' transfers=' + w.stats.transfers + ' pushes=' + w.stats.pushes : '') + ' clears=' + stats.clears + ')');
   }
 });
 console.log(problems === 0 ? '\nFUZZ OK' : '\n' + problems + ' PROBLEMS');

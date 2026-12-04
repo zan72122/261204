@@ -7,7 +7,7 @@ var Engine = require('../js/engine.js');
 
 var DT = 1 / 120;
 
-// script: [{dir, t} | {jump:true} | {detach:true} | {tap:[x,y]} | {transfer:true} | {wait:t} | {until:fn, dir, max} ...]
+// script: [{dir, t} | fn(world)→step | {jump:true} | {detach:true} | {tap:[x,y]} | {transfer:true} | {wait:t} | {until:fn, dir, max} ...]
 function run(levelDef, script, opts) {
   opts = opts || {};
   var w = new Engine.World(levelDef);
@@ -23,6 +23,7 @@ function run(levelDef, script, opts) {
   while (w.state === 'intro' && guard++ < 1000) tick({});
   for (var s = 0; s < script.length && w.state === 'play'; s++) {
     var st = script[s];
+    if (typeof st === 'function') st = st(w); // その時の状態から入力を決める（例：ブロックの今の位置をタップ）
     if (st.jump || st.detach || st.tap || st.transfer) {
       tick({
         dir: st.dir || 0, held: !!st.dir, jump: !!st.jump, detach: !!st.detach, flickDir: st.flickDir || 0,

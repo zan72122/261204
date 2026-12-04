@@ -1,5 +1,6 @@
 /*
  * 全面の検証：模範解答の台本でクリアできること、近道（ズル）ではクリアできないことを確かめる。
+ * 拡張の新面（第7〜10面）は、乗り移り（タップ）を使う模範解答と、乗り移りなしの近道のでたらめ探索も行う。
  * 実行: node block-puzzle/tests/verify-levels.js
  */
 'use strict';
@@ -13,6 +14,11 @@ var J = function (dir) { return { jump: true, dir: dir || 0 }; };
 var D = { detach: true };
 var until = function (dir, fn, label, max) { return { dir: dir, until: fn, label: label, max: max || 12 }; };
 var pieces = function (n) { return function (w) { return w.body.pieces.length >= n; }; };
+// 拡張：乗り移り（X＝キーボードの乗り移り、T＝その位置をタップ）
+var X = { transfer: true };
+var T = function (x, y) { return { tap: [x, y] }; };
+var canTransferTo = function (letter) { return function (w) { return w.transferTargets().some(function (B) { return B.letter === letter; }); }; };
+var onLedge10 = function (w) { return w.body.y <= 9.01 && w.body.grounded; };
 
 var cases = [
   // ---- 第1面 ----
@@ -70,7 +76,64 @@ var cases = [
   { level: 6, name: 'wide body cannot pass the bump (no merge with a)', expect: false,
     script: [until(-1, pieces(2), 'collect c,d'), L(0.3), R(4), J(1), R(2)] },
   { level: 6, name: 'hero alone falls in tunnel gap', expect: false,
-    script: [R(5)] }
+    script: [R(5)] },
+
+  // ===== 拡張（BRIEF2）の新面 =====
+  // ---- 第7面 ----
+  { level: 7, name: 'solution: walk to blue, TAP it, walk right, jump onto the ledge', expect: true,
+    script: [until(1, canTransferTo('b'), 'adjacent to b'), W(0.1), T(6.5, 11), W(0.2), R(1.5), J(1), W(1)],
+    check: function (w) { return w.body.color === 'blue' && w.stats.transfers === 1; } },
+  { level: 7, name: 'solution (PC key): transfer key instead of tap', expect: true,
+    script: [R(0.5), W(0.2), X, R(2), J(1), W(1)] },
+  { level: 7, name: 'tap on a far (not adjacent) block does nothing', expect: false,
+    script: [T(6.5, 11), W(0.5), T(6.5, 12), W(0.5)],
+    check: function (w) { return w.body.color === 'yellow' && w.stats.transfers === 0; } },
+  { level: 7, name: 'tap on the wall / empty space does nothing', expect: false,
+    script: [until(1, canTransferTo('b'), 'adjacent to b'), T(3, 14), W(0.2), T(10, 8), W(0.2)],
+    check: function (w) { return w.body.color === 'yellow' && w.stats.transfers === 0; } },
+  { level: 7, name: 'yellow alone cannot jump onto the ledge', expect: false,
+    script: [R(0.3), J(1), R(1.5), W(0.5), J(1), R(2), J(1), R(2)] },
+  { level: 7, name: 'yellow pushes blue to the ledge but cannot climb it', expect: false,
+    script: [R(3), J(1), W(1), L(0.15), J(1), R(1)],
+    check: function (w) { return w.stats.pushes > 0 && w.stats.merges === 0; } },
+  { level: 7, name: 'transfer back: tap the yellow again and the eyes return', expect: false,
+    script: [until(1, canTransferTo('b'), 'adjacent to b'), T(6.5, 11), W(0.3), T(5.5, 12.5), W(0.3)],
+    check: function (w) { return w.body.color === 'yellow' && w.stats.transfers === 2 && w.blocks.length === 1 && w.blocks[0].letter === 'b'; } },
+
+  // ---- 第8面 ----
+  { level: 8, name: 'solution: tap blue, walk over the 3 blue in the trenches, jump the wall', expect: true,
+    script: [R(0.2), W(0.1), X, R(5), W(0.3), J(1), R(1), W(1)],
+    check: function (w) { return w.stats.merges === 3; } },
+  { level: 8, name: 'alt order: push blue to the wall first, then transfer, collect, jump', expect: true,
+    script: [R(6), W(0.2), X, until(-1, pieces(3), 'merge 3', 8), R(5), J(1), R(1), W(1)] },
+  { level: 8, name: 'yellow never merges blue; will-less blues never merge each other', expect: false,
+    script: [R(8), W(0.5)],
+    check: function (w) { return w.stats.merges === 0 && w.blocks.length === 4 && w.body.pieces.length === 0; } },
+  { level: 8, name: 'yellow pushes blue to the wall, stands on it, still too low', expect: false,
+    script: [R(6), L(0.3), J(1), R(0.5), W(0.5), J(1), R(1)] },
+
+  // ---- 第9面 ----
+  { level: 9, name: 'solution: tap blue in the alcove, push yellow out, tap back, climb blue, jump to ledge', expect: true,
+    script: [R(4), W(0.2), X, L(0.5), W(0.3), X, W(0.2), J(1), R(0.4), W(0.6), J(1), R(3)],
+    check: function (w) { return w.body.color === 'yellow' && w.stats.transfers === 2; } },
+  { level: 9, name: 'yellow cannot use the blue while it sits in the alcove', expect: false,
+    script: [R(4), J(1), R(1), W(0.5), J(1), R(2)] },
+  { level: 9, name: 'blue body climbing on the yellow is not enough (must return)', expect: false,
+    script: [R(4), W(0.2), X, L(0.5), W(0.3), J(-1), L(0.2), W(0.8), J(1), R(2), J(1), R(3)] },
+
+  // ---- 第10面 ----
+  { level: 10, name: 'solution: push blue to the step, climb, tap blue, merge 2, jump the wall', expect: true,
+    script: [R(2.5), L(0.15), J(1), W(0.5), J(1), until(1, onLedge10, 'on ledge', 3), until(1, canTransferTo('b'), 'adjacent to b', 4), X,
+      until(-1, pieces(2), 'merge d,e', 4), R(4), J(1), W(1)],
+    check: function (w) { return w.stats.merges === 2 && w.stats.pushes > 0; } },
+  { level: 10, name: 'solution by touch taps (tap b on the ledge)', expect: true,
+    script: [R(2.5), L(0.15), J(1), W(0.5), J(1), until(1, onLedge10, 'on ledge', 3), until(1, canTransferTo('b'), 'adjacent to b', 4), W(0.1),
+      function (w) { var B = w.blocks.filter(function (q) { return q.letter === 'b'; })[0]; return T(B.x + 0.5, B.y + 0.5); },
+      until(-1, pieces(2), 'merge d,e', 4), R(4), J(1), W(1)] },
+  { level: 10, name: 'yellow alone cannot reach the ledge', expect: false,
+    script: [R(3), J(1), R(1), J(1), R(1)] },
+  { level: 10, name: 'yellow pushes the blue b to the wall and jumps from it: too low', expect: false,
+    script: [R(2.5), L(0.15), J(1), W(0.5), J(1), until(1, onLedge10, 'on ledge', 3), R(4), L(0.15), J(1), R(0.5), W(0.4), J(1), R(1)] }
 ];
 
 var failures = 0;
@@ -90,11 +153,40 @@ cases.forEach(function (c) {
     });
   }
   var res = sim.run(def, c.script);
-  var ok = res.cleared === c.expect;
+  var ok = res.cleared === c.expect && (!c.check || !!c.check(res.world));
   if (!ok) failures++;
   console.log((ok ? 'PASS' : 'FAIL') + '  L' + c.level + '  ' + c.name + '  (cleared=' + res.cleared + ', t=' + res.time.toFixed(1) + 's, merges=' + res.world.stats.merges + ', detaches=' + res.world.stats.detaches + ', respawns=' + res.world.stats.respawns + ')');
   if (res.log.length) console.log('      ' + res.log.join('; '));
   if (!ok || process.env.VERBOSE) console.log('      ' + sim.snapshot(res.world).split('\n').join('\n      '));
 });
+// ===== 拡張の新面：でたらめ操作で近道がないか（乗り移りなし／回数制限） =====
+// 乗り移りを使わなければ、どの新面もクリアできない。第9面は乗り移り1回（戻らない）でもクリアできない。
+(function () {
+  var Engine = require('../js/engine.js');
+  function rng(seed) { var s = seed >>> 0; return function () { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; }
+  function search(level, maxTransfers, seeds) {
+    var def = LEVELS[level - 1], clears = 0, DT = 1 / 120;
+    for (var seed = 1; seed <= seeds; seed++) {
+      var r = rng(seed * 104729 + level), w = new Engine.World(def);
+      var dir = 0, held = false, hold = 0;
+      for (var i = 0; i < 40 / DT; i++) {
+        if (hold <= 0) { var p = r(); dir = p < 0.4 ? -1 : p < 0.85 ? 1 : 0; held = r() < 0.9; hold = 0.1 + r() * 1.5; }
+        hold -= DT;
+        var canT = w.stats.transfers < maxTransfers;
+        w.step(DT, { dir: dir, held: held, jump: r() < 0.02, detach: r() < 0.003, transfer: canT && r() < 0.01 });
+        w.drainEvents();
+        if (w.state === 'clear') { clears++; break; }
+      }
+    }
+    return clears;
+  }
+  [[7, 0], [8, 0], [9, 0], [9, 1], [10, 0]].forEach(function (q) {
+    var n = search(q[0], q[1], 200);
+    var ok = n === 0;
+    if (!ok) failures++;
+    console.log((ok ? 'PASS' : 'FAIL') + '  L' + q[0] + '  random play with at most ' + q[1] + ' transfer(s) never clears  (200 runs x 40s, clears=' + n + ')');
+  });
+})();
+
 console.log(failures === 0 ? '\nALL OK' : '\n' + failures + ' FAILED');
 process.exit(failures === 0 ? 0 : 1);
