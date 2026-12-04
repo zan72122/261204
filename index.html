@@ -8,10 +8,12 @@
   body { margin:0; font-family: sans-serif; background:#101b29; color:#eaf2ff; }
   main { max-width: 900px; margin: 0 auto; padding: 24px 16px 48px; }
   h1 { font-size: 22px; margin: 8px 0 20px; }
+  h2 { font-size: 17px; margin: 28px 0 12px; opacity:.95; }
   .grid { display:grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap:16px; }
   a.tile { display:block; text-decoration:none; color:inherit; background:#1b2c42; border-radius:16px; padding:20px; border:2px solid #33507a; }
   a.tile:active { background:#24405f; }
   .swatch { height:110px; border-radius:12px; background:#3e4a67; position:relative; overflow:hidden; margin-bottom:14px; }
+  .swatch img { width:100%; height:100%; object-fit:cover; display:block; }
   .block { position:absolute; background:#e8c832; border-radius:6px; }
   .green { position:absolute; background:#50bf12; border-radius:6px; width:26px; height:26px; right:18px; top:14px; }
   .name { font-size:19px; font-weight:bold; }
@@ -31,7 +33,26 @@
         <div class="green"></div>
       </div>
       <div class="name">ブロック合体パズル</div>
-      <div class="desc">黄色いブロックに触るとくっついて大きくなる。ダブルタップで外せる。緑に触ればクリア。全6面・指1本で遊べます。</div>
+      <div class="desc">黄色いブロックに触るとくっついて大きくなる。ダブルタップで外せる。緑に触ればクリア。指1本で遊べます。</div>
+    </a>
+  </div>
+
+  <h2>おおきさくらべ（3つの版があります）</h2>
+  <div class="grid">
+    <a class="tile" href="ookisa/opus/">
+      <div class="swatch"><img src="thumbs/opus.jpg" alt="おおきさくらべ Opus版"></div>
+      <div class="name">おおきさくらべ Opus版</div>
+      <div class="desc">実物の写真素材で比べる版。いまの本命です。2つのものを選ぶと、大きい方が何倍かを目で見て分かります。</div>
+    </a>
+    <a class="tile" href="ookisa/fable/">
+      <div class="swatch"><img src="thumbs/fable.jpg" alt="おおきさくらべ Fable版"></div>
+      <div class="name">おおきさくらべ Fable版</div>
+      <div class="desc">粘土・ミニチュア風の3Dで比べる版。場面ごとに描写スタイルが変わります。</div>
+    </a>
+    <a class="tile" href="ookisa/carbon/">
+      <div class="swatch"><img src="thumbs/carbon.jpg" alt="おおきさくらべ Carbon版"></div>
+      <div class="name">おおきさくらべ Carbon版</div>
+      <div class="desc">淡いパステルの3Dで比べる版です。</div>
     </a>
   </div>
 </main>
