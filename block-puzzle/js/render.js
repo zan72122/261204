@@ -977,6 +977,14 @@
       this.arrow(cx + T * 1.05, cy + T * 0.9, 0, -1, T * 1.7, 0.75 * a);
       ctx.globalAlpha = a * (t < 0.9 ? 1 : clamp(1 - (t - 0.9) / 0.4, 0, 1));
       this.drawHand(cx - T * 0.2, hy - T * 0.2, s, false);
+    } else if (g === 'flick-left' || g === 'flick-right') {
+      // 難易度改修：ななめ上へのフリック（その向きへ跳ぶ）。矢印も指もななめに動く
+      var fdir = g === 'flick-left' ? -1 : 1, ux = 0.6 * fdir, uy = -0.8;
+      var u3 = easeOut(clamp(t / 0.45, 0, 1));
+      var hx3 = cx + lerp(-ux * T * 0.6, ux * T * 0.6, u3), hy3 = cy + lerp(T * 0.5, -T * 0.5, u3);
+      this.arrow(cx - fdir * T * 0.55, cy + T * 1.0, ux, uy, T * 1.8, 0.75 * a);
+      ctx.globalAlpha = a * (t < 0.9 ? 1 : clamp(1 - (t - 0.9) / 0.4, 0, 1));
+      this.drawHand(hx3 - T * 0.2, hy3 - T * 0.2, s, false);
     } else if (g === 'doubletap') {
       var taps = [0.15, 0.45];
       var press = false;

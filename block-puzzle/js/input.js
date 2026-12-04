@@ -154,6 +154,8 @@
       this.edges.flickDir = fd;
       if (fd !== 0 && this.touchDir === 0) this.flickDrift = fd;
       this.gesture('flick');
+      // 難易度改修：斜めのフリック（ななめ上へ跳ぶ）は、斜めのヒントにも数える
+      if (fd !== 0) this.gesture(fd > 0 ? 'flick-right' : 'flick-left');
     }
   };
 
@@ -214,7 +216,11 @@
     if (e.repeat) { this.keys[c] = true; return; }
     this.keys[c] = true;
     this.edges.skip = true;
-    if (c === 'ArrowUp' || c === 'KeyW' || c === 'Space') { this.edges.jump = true; this.edges.flickDir = 0; this.gesture('flick'); }
+    if (c === 'ArrowUp' || c === 'KeyW' || c === 'Space') {
+      this.edges.jump = true; this.edges.flickDir = 0; this.gesture('flick');
+      var kd = (this.keys.ArrowRight || this.keys.KeyD ? 1 : 0) - (this.keys.ArrowLeft || this.keys.KeyA ? 1 : 0);
+      if (kd !== 0) this.gesture(kd > 0 ? 'flick-right' : 'flick-left');
+    }
     if (c === 'ArrowDown' || c === 'KeyS' || c === 'KeyX' || c === 'Backspace') { this.edges.detach = true; this.gesture('doubletap'); }
     if (c === 'KeyE' || c === 'Enter' || c === 'KeyT') { this.edges.transfer = true; this.gesture('tap'); }
     if (c === 'KeyR' && this.opts.onUI) this.opts.onUI('rewind');
