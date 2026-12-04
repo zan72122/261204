@@ -208,7 +208,7 @@
     this.spawn = L.spawn;
     // 壁パネル：壊れるまでは壁と同じ（grid=2）。面を最初からやり直すと戻る（reset で作り直す）
     this.panels = L.panels.map(function (P) {
-      return { id: P.id, cells: P.cells, mold: P.mold, broken: false, matched: false, bump: 0 };
+      return { id: P.id, cells: P.cells, mold: P.mold, broken: false, matched: false };
     });
     this.blocks = L.blocks.map(function (b) {
       return {
@@ -626,7 +626,6 @@
       else if (c.up && this._bonked && b.bounceCool <= 0) {
         b.vy = Math.max(b.vy, 2);
         b.bounceCool = CFG.BOUNCE_COOL;
-        P.bump = 1;
         this.stats.bounces++;
         this.emit('panelBounce', { id: P.id, side: 0, x: b.x, y: b.y });
       }
@@ -640,7 +639,6 @@
     b.vx = 0;
     if (b.grounded) { b.vy = -CFG.KNOCK_HOP; b.grounded = false; b.coyote = 0; }
     b.bounceCool = CFG.BOUNCE_COOL;
-    P.bump = 1;
     this.stats.bounces++;
     this.emit('panelBounce', { id: P.id, side: side, x: b.x, y: b.y });
   };

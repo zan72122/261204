@@ -8,6 +8,10 @@
  *         はなれたブロックのタップは何も起きない（揺れるだけ）／乗り移れるブロックのダブルタップは1回だけ乗り移る
  *         第9面 タップで乗り移り→押して出す→タップで黄色に戻る→足場にしてクリア
  *         第8・10面 キーボード（E キーで乗り移り）でクリア
+ *   第3拡張：第11面 本物のタッチ：横2でパネルへ→跳ね返される→左のヒントが出る→横3でパネルが割れる→クリア
+ *            最初からボタンで、割れたパネルが元に戻る
+ *            第12面 本物のタッチ：となりの青をタップ→右へドラッグ→縦3でパネルが割れる→クリア
+ *            第13面 キーボード：横2で1枚目→青に乗り移り→縦3で2枚目→クリア（1枚目は2枚目の型では割れない）
  * 実行: node block-puzzle/tests/browser.js   （playwright が require できる環境で）
  */
 'use strict';
@@ -163,6 +167,74 @@ const URL = 'file://' + path.resolve(__dirname, '../index.html');
     await hold(null);
     report('L' + lvl + ' keyboard (E = transfer) -> clear', ok);
   }
+
+  // ===== 第3拡張（BRIEF3）の新面：型が合うと壁パネルが壊れる =====
+  const st3 = () => page.evaluate(() => { const g = BP.game, w = g.world; return { lvl: g.levelIndex + 1, state: w.state, x: +w.body.x.toFixed(2), y: +w.body.y.toFixed(2), n: w.body.pieces.length,
+    color: w.body.color, br: w.stats.breaks, bo: w.stats.bounces, broken: w.panels.filter(P => P.broken).map(P => P.id).join(''),
+    grounded: w.body.grounded, resp: w.stats.respawns, hint: g.fx.hint && g.fx.hint.alpha > 0.5 ? g.fx.hint.gesture : null,
+    shards: g.fx.particles.filter(p => p.kind === 'shard').length, glow: Object.keys(g.fx.moldGlow).length }; });
+  async function until3(fn, max = 10000) { const t0 = Date.now(); while (Date.now() - t0 < max) { const s = await st3(); if (fn(s)) return s; await wait(15); } throw new Error('timeout ' + JSON.stringify(await st3())); }
+
+  // ---- 第11面：本物のタッチ。横2で右へ→跳ね返される→左のヒント→左で横3→右で割れる→クリア ----
+  await open(11); held = null;
+  await wait(1200);
+  cx = 600; cy = 700; await touch('touchStart', cx, cy); await moveTo(680, 700);
+  const b11 = await until3(s => s.bo >= 1).catch(() => null);
+  await wait(2500); // 押し続けても、跳ね返りは間をおいて小さく続くだけ
+  const b11b = await st3();
+  report('L11 real touch: 1x2 bounces off the panel, panel stays, no fall', !!b11 && b11b.br === 0 && b11b.broken === '' && b11b.resp === 0 && b11b.n === 1 && b11b.x > 11 && b11b.bo <= 8);
+  await touch('touchEnd');
+  const h11 = await until3(s => s.hint === 'drag-left', 6000).catch(() => null);
+  report('L11 after the bounce, the hint shows "drag left"', !!h11);
+  cx = 700; cy = 700; await touch('touchStart', cx, cy); await moveTo(620, 700);
+  await until3(s => s.n >= 2).catch(() => null);
+  await touch('touchEnd'); await wait(200);
+  cx = 600; cy = 700; await touch('touchStart', cx, cy); await moveTo(680, 700);
+  const k11 = await until3(s => s.br >= 1, 8000).catch(() => null);
+  await wait(120);
+  const k11b = await st3();
+  report('L11 1x3 touches the panel -> it shatters into shards', !!k11 && k11.broken === '1' && k11b.shards > 0);
+  report('L11 walk through the opening -> clear', !!await until3(s => s.state === 'clear' || s.lvl === 12, 6000).catch(() => null));
+  await touch('touchEnd');
+
+  // ---- 第11面：最初からボタンで、割れたパネルも元に戻る ----
+  await open(11); held = null;
+  await wait(1200);
+  await holdUntil('ArrowLeft', s => s.n >= 1); await hold('ArrowRight');
+  await until3(s => s.br >= 1, 8000).catch(() => null);
+  await W(200);
+  const before = await st3();
+  await touch('touchStart', 167, 64); await wait(60); await touch('touchEnd'); await wait(400);
+  const after = await st3();
+  report('L11 rewind button restores the broken panel', before.broken === '1' && after.broken === '' && after.br === 0 && after.n === 0);
+
+  // ---- 第12面：本物のタッチ。となりの青をタップ→右へ→縦3で割れる→クリア ----
+  await open(12); held = null;
+  await wait(1200);
+  await holdUntil('ArrowRight', s => s.tgt.includes('b')); await W(300);
+  await tapBlock('b'); await wait(400);
+  const c12 = await st3();
+  cx = 600; cy = 700; await touch('touchStart', cx, cy); await moveTo(680, 700);
+  const m12 = await until3(s => s.n >= 2, 6000).catch(() => null);
+  const k12 = await until3(s => s.br >= 1, 6000).catch(() => null);
+  report('L12 tap blue, collect 2 blue (3 tall: the mold glows) -> panel breaks', c12.color === 'blue' && !!m12 && !!k12 && k12.broken === '1');
+  report('L12 -> clear', !!await until3(s => s.state === 'clear' || s.lvl === 13, 6000).catch(() => null));
+  await touch('touchEnd');
+
+  // ---- 第13面：キーボード。横2で1枚目→押して乗り移り→縦3で2枚目 ----
+  await open(13); held = null;
+  await wait(1200);
+  let ok13 = false, mid13 = null;
+  try {
+    await holdUntil('ArrowRight', s => s.tgt.includes('b')); await W(200);
+    mid13 = await st3();
+    await E(); await wait(200);
+    await holdUntil('ArrowLeft', s => s.n >= 2); await hold('ArrowRight');
+    ok13 = !!await until3(s => s.state === 'clear' || s.lvl !== 13, 8000);
+  } catch (e) { console.log('   ', e.message); }
+  await hold(null);
+  report('L13 yellow 1x2 broke only panel 1 (panel 2 still there)', !!mid13 && mid13.broken === '1');
+  report('L13 keyboard: transfer, 3 tall blue breaks panel 2 -> clear', ok13);
 
   report('no console errors', errs.length === 0);
   if (errs.length) console.log(errs.join('\n'));
