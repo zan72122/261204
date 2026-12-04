@@ -7,7 +7,7 @@ var Engine = require('../js/engine.js');
 
 var DT = 1 / 120;
 
-// script: [{dir, t} | {jump:true} | {detach:true} | {wait:t} | {until:fn, dir, max} ...]
+// script: [{dir, t} | {jump:true} | {detach:true} | {tap:[x,y]} | {transfer:true} | {wait:t} | {until:fn, dir, max} ...]
 function run(levelDef, script, opts) {
   opts = opts || {};
   var w = new Engine.World(levelDef);
@@ -23,8 +23,11 @@ function run(levelDef, script, opts) {
   while (w.state === 'intro' && guard++ < 1000) tick({});
   for (var s = 0; s < script.length && w.state === 'play'; s++) {
     var st = script[s];
-    if (st.jump || st.detach) {
-      tick({ dir: st.dir || 0, held: !!st.dir, jump: !!st.jump, detach: !!st.detach, flickDir: st.flickDir || 0 });
+    if (st.jump || st.detach || st.tap || st.transfer) {
+      tick({
+        dir: st.dir || 0, held: !!st.dir, jump: !!st.jump, detach: !!st.detach, flickDir: st.flickDir || 0,
+        tap: st.tap ? { x: st.tap[0], y: st.tap[1] } : null, transfer: !!st.transfer
+      });
       continue;
     }
     if (st.until) {
@@ -50,7 +53,8 @@ function shapeString(w) {
   for (var y = bb.miny; y <= bb.maxy; y++) {
     var s = '';
     for (var x = bb.minx; x <= bb.maxx; x++) {
-      var isH = x === 0 && y === 0;
+      var ec = w.eyeCell ? w.eyeCell() : [0, 0];
+      var isH = x === ec[0] && y === ec[1];
       var has = rel.some(function (c) { return c[0] === x && c[1] === y; });
       s += isH ? 'H' : has ? '#' : '.';
     }
@@ -61,9 +65,9 @@ function shapeString(w) {
 
 function snapshot(w) {
   var b = w.body;
-  return 'body@(' + b.x.toFixed(3) + ',' + b.y.toFixed(3) + ') grounded=' + b.grounded + ' pieces=' + b.pieces.length +
+  return 'body@(' + b.x.toFixed(3) + ',' + b.y.toFixed(3) + ') ' + (b.color || '') + ' grounded=' + b.grounded + ' pieces=' + b.pieces.length +
     '\n' + shapeString(w) + '\nblocks: ' + w.blocks.map(function (B) {
-      return B.letter + '@(' + B.x.toFixed(2) + ',' + B.y.toFixed(2) + ')' + (B.locked ? 'L' : '');
+      return B.letter + (B.color && B.color !== 'yellow' ? ':' + B.color : '') + '@(' + B.x.toFixed(2) + ',' + B.y.toFixed(2) + ')' + (B.locked ? 'L' : '');
     }).join(' ');
 }
 
