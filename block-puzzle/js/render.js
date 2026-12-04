@@ -27,7 +27,11 @@
     greenIn: '#5fd31f',
     greenLine: 'rgba(170,255,120,0.45)',
     greenHi: '#a6ff74',
-    trail: [214, 112, 74]
+    trail: [214, 112, 74],
+    // 第3拡張：壁パネル（半透明の暗い赤茶）と型（灰色＋斜め縞の縁）
+    panel: [112, 34, 38], panelHot: [150, 168, 206], panelLine: [214, 96, 92],
+    moldFill: 'rgba(160,172,198,0.13)', moldFit: 'rgba(214,224,244,0.30)',
+    moldStripeA: 'rgba(120,130,152,0.75)', moldStripeB: 'rgba(222,228,240,0.9)'
   };
 
   // 色ごとの塗り（拡張：青）。黄色は第1〜6面と同じ色
@@ -381,9 +385,13 @@
     var ctx = this.ctx, dpr = this.dpr, T;
     this.buildStatic(world);
     T = this.T;
+    // パネルが割れた瞬間の小さな画面ゆれ（第3拡張）
+    var shx = 0, shy = 0;
+    if (fx.shake > 0.01) { shx = Math.sin(time * 91) * fx.shake * T * 0.09; shy = Math.cos(time * 77) * fx.shake * T * 0.07; }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.drawImage(this.staticLayer, 0, 0);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (shx || shy) { ctx.fillStyle = C.wall; ctx.fillRect(0, 0, this.w * dpr, this.h * dpr); }
+    ctx.drawImage(this.staticLayer, shx * dpr, shy * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, shx * dpr, shy * dpr);
 
     // 泡（背景の雰囲気）
     ctx.fillStyle = 'rgba(110,150,210,0.22)';
@@ -394,6 +402,12 @@
     }
 
     this.drawGoal(world, fx, time);
+
+    // 第3拡張：型（パネルのそば）と壁パネル
+    if (world.panels && world.panels.length) {
+      this.drawMolds(world, fx, time);
+      this.drawPanels(world, fx, time);
+    }
 
     // はずれているブロック（拡張：色つき。元の体だったブロックは、くっついていた順の縞を残す）
     var targets = world.state === 'play' ? world.transferTargets() : [];
@@ -514,7 +528,21 @@
       ctx.globalAlpha = clamp(lifeK * 1.4, 0, 1);
       ctx.fillStyle = P.color;
       var ps = P.size * T * (P.shrink ? lifeK : 1);
-      if (P.kind === 'star') {
+      if (P.kind === 'shard' || P.kind === 'edge') {
+        // パネルの破片：回りながら飛ぶ小さな四角と、白い縁どりのかけら（参照 1-4 の frame02・03）
+        ctx.save();
+        ctx.translate(this.X(P.x), this.Y(P.y));
+        ctx.rotate(P.rot || 0);
+        if (P.kind === 'shard') {
+          ctx.fillRect(-ps / 2, -ps / 2, ps, ps);
+          ctx.fillStyle = 'rgba(255,255,255,0.18)';
+          ctx.fillRect(-ps / 2, -ps / 2, ps, ps * 0.22);
+        } else {
+          ctx.strokeStyle = P.color; ctx.lineWidth = Math.max(1.5, T * 0.06); ctx.lineCap = 'round';
+          ctx.beginPath(); ctx.moveTo(-ps / 2, ps / 2); ctx.lineTo(-ps / 2, -ps / 2); ctx.lineTo(ps / 2, -ps / 2); ctx.stroke();
+        }
+        ctx.restore();
+      } else if (P.kind === 'star') {
         var sx = this.X(P.x), sy = this.Y(P.y);
         ctx.beginPath();
         ctx.moveTo(sx, sy - ps); ctx.lineTo(sx + ps * 0.3, sy - ps * 0.3); ctx.lineTo(sx + ps, sy);
@@ -528,6 +556,7 @@
 
     // ヒントの手
     if (fx.hint && fx.hint.alpha > 0.01) this.drawHint(world, fx.hint, time);
+    if (shx || shy) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     // 画面の暗転・色かぶり（合体の瞬間・成長）
     if (fx.dim > 0) {
@@ -744,6 +773,130 @@
   };
 
   /* ---------- 面えらび ---------- */
+  /* ---------- 第3拡張：型と壁パネル ---------- */
+  // 斜め縞の模様（型の縁）
+  Renderer.prototype.stripePattern = function () {
+    var n = Math.max(6, Math.round(this.T * 0.3 * this.dpr));
+    if (this.stripe && this.stripe.n === n) return this.stripe.pat;
+    var cv = makeCanvas(n, n), g = cv.getContext('2d');
+    g.fillStyle = C.moldStripeA; g.fillRect(0, 0, n, n);
+    g.strokeStyle = C.moldStripeB; g.lineWidth = n * 0.3;
+    g.beginPath();
+    for (var c = 0; c <= 2 * n; c += n) { g.moveTo(c + 1, -1); g.lineTo(-1, c + 1); }
+    g.stroke();
+    var pat = this.ctx.createPattern(cv, 'repeat');
+    if (pat && pat.setTransform && typeof DOMMatrix !== 'undefined') pat.setTransform(new DOMMatrix().scale(1 / this.dpr));
+    this.stripe = { n: n, pat: pat };
+    return pat;
+  };
+
+  // いまの体の形が型の中に収まる置き方のうち、体にいちばん近いもの（収まらなければ null）
+  // → 型のどのマスが埋まるかを濃く見せる（あと何マス足りないかが、文字なしで分かる）
+  Renderer.prototype.moldFit = function (world, mold) {
+    var rel = world.bodyRel(), b = world.body;
+    var ms = cellSet(mold.cells), best = null, bestD = Infinity;
+    for (var i = 0; i < mold.cells.length; i++) {
+      var tx = mold.cells[i][0] - rel[0][0], ty = mold.cells[i][1] - rel[0][1];
+      var ok = true;
+      for (var k = 0; k < rel.length && ok; k++) ok = ((rel[k][0] + tx) + ',' + (rel[k][1] + ty)) in ms;
+      if (!ok) continue;
+      var d = Math.abs(tx - b.x) + Math.abs(ty - b.y);
+      if (d < bestD) { bestD = d; best = { x: tx, y: ty }; }
+    }
+    if (!best) return null;
+    return rel.map(function (c) { return [c[0] + best.x, c[1] + best.y]; });
+  };
+
+  Renderer.prototype.edgePath = function (cells) {
+    var ctx = this.ctx, T = this.T, ed = outlineEdges(cells);
+    ctx.beginPath();
+    for (var k = 0; k < ed.length; k++) {
+      ctx.moveTo(this.X(ed[k][0]), this.Y(ed[k][1]));
+      ctx.lineTo(this.X(ed[k][2]), this.Y(ed[k][3]));
+    }
+    return T;
+  };
+
+  Renderer.prototype.drawMolds = function (world, fx, time) {
+    var ctx = this.ctx, T = this.T;
+    var pal = palette(world.body.color);
+    for (var i = 0; i < world.panels.length; i++) {
+      var P = world.panels[i], m = P.mold.cells;
+      ctx.globalAlpha = P.broken ? 0.4 : 1;
+      ctx.fillStyle = C.moldFill;
+      for (var k = 0; k < m.length; k++) ctx.fillRect(this.X(m[k][0]) + 1, this.Y(m[k][1]) + 1, T - 2, T - 2);
+      // 体がこの型に収まるなら、埋まるマスを濃く（足りないマスはうすいまま）
+      var fit = P.broken || world.state === 'intro' ? null : this.moldFit(world, P.mold);
+      if (fit) {
+        ctx.fillStyle = C.moldFit;
+        for (var f = 0; f < fit.length; f++) ctx.fillRect(this.X(fit[f][0]) + T * 0.1, this.Y(fit[f][1]) + T * 0.1, T * 0.8, T * 0.8);
+      }
+      // 縞の縁どり
+      ctx.lineCap = 'square';
+      ctx.lineWidth = T * 0.14;
+      ctx.strokeStyle = this.stripePattern() || C.moldStripeB;
+      this.edgePath(m); ctx.stroke();
+      // 形が合った：型がそっと光る（体の色で）
+      var gl = (P.matched && !P.broken ? 0.45 + 0.2 * Math.sin(time * 6) : 0) + (fx.moldGlow && fx.moldGlow[P.id] || 0);
+      if (gl > 0.01) {
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.strokeStyle = 'rgba(' + pal.rgb + ',' + clamp(0.5 * gl, 0, 0.8).toFixed(3) + ')';
+        ctx.lineWidth = T * 0.24;
+        this.edgePath(m); ctx.stroke();
+        ctx.fillStyle = 'rgba(' + pal.rgb + ',' + clamp(0.14 * gl, 0, 0.3).toFixed(3) + ')';
+        for (var q = 0; q < m.length; q++) ctx.fillRect(this.X(m[q][0]), this.Y(m[q][1]), T, T);
+        ctx.globalCompositeOperation = 'source-over';
+      }
+      ctx.globalAlpha = 1;
+    }
+  };
+
+  function mixRgb(a, b, t) { return [Math.round(lerp(a[0], b[0], t)), Math.round(lerp(a[1], b[1], t)), Math.round(lerp(a[2], b[2], t))].join(','); }
+
+  Renderer.prototype.drawPanels = function (world, fx, time) {
+    var ctx = this.ctx, T = this.T;
+    for (var i = 0; i < world.panels.length; i++) {
+      var P = world.panels[i];
+      if (P.broken) continue;
+      var bump = fx.panelBump && fx.panelBump[P.id] || 0;
+      var hot = fx.panelHot && fx.panelHot[P.id] || 0;
+      var sx = bump > 0 ? Math.sin(time * 60) * bump * T * 0.07 : 0;
+      var minx = Infinity, miny = Infinity, maxx = -Infinity, maxy = -Infinity;
+      P.cells.forEach(function (c) { minx = Math.min(minx, c[0]); miny = Math.min(miny, c[1]); maxx = Math.max(maxx, c[0]); maxy = Math.max(maxy, c[1]); });
+      var x0 = this.X(minx) + sx + T * 0.06, y0 = this.Y(miny) + T * 0.04, w = (maxx - minx + 1) * T - T * 0.12, h = (maxy - miny + 1) * T - T * 0.08;
+      var rad = T * 0.14;
+      ctx.save();
+      ctx.beginPath(); rrect(ctx, x0, y0, w, h, rad, rad, rad, rad);
+      var fill = mixRgb(C.panel, C.panelHot, hot * 0.55);
+      var gr = ctx.createLinearGradient(0, y0, 0, y0 + h);
+      gr.addColorStop(0, 'rgba(' + fill + ',' + (0.55 + 0.15 * hot).toFixed(3) + ')');
+      gr.addColorStop(1, 'rgba(' + fill + ',' + (0.72 + 0.15 * hot).toFixed(3) + ')');
+      ctx.fillStyle = gr; ctx.fill();
+      // 中のうすい格子（半透明の板らしさ）
+      ctx.clip();
+      ctx.strokeStyle = 'rgba(255,200,200,' + (0.06 + 0.08 * hot).toFixed(3) + ')';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (var yy = miny; yy <= maxy + 1; yy++) { ctx.moveTo(x0, this.Y(yy)); ctx.lineTo(x0 + w, this.Y(yy)); }
+      ctx.stroke();
+      ctx.restore();
+      // 縁（ゆっくり息をするように明るさが変わる。合った形が近づくと白っぽく）
+      var breathe = 0.55 + 0.12 * Math.sin(time * 2.2 + i);
+      ctx.strokeStyle = 'rgba(' + mixRgb(C.panelLine, [240, 244, 255], hot) + ',' + clamp(breathe + 0.35 * hot + 0.4 * bump, 0, 1).toFixed(3) + ')';
+      ctx.lineWidth = Math.max(2, T * (0.06 + 0.03 * hot));
+      ctx.beginPath(); rrect(ctx, x0, y0, w, h, rad, rad, rad, rad); ctx.stroke();
+    }
+    // 割れた瞬間：パネルが白く光って消える（参照 1-7 の frame07）
+    if (fx.panelGhosts) {
+      for (var g = 0; g < fx.panelGhosts.length; g++) {
+        var G = fx.panelGhosts[g], a = 1 - G.t / 0.18;
+        if (a <= 0) continue;
+        ctx.fillStyle = 'rgba(226,236,255,' + (a * 0.85).toFixed(3) + ')';
+        for (var c = 0; c < G.cells.length; c++) ctx.fillRect(this.X(G.cells[c][0]) - 1, this.Y(G.cells[c][1]) - 1, T + 2, T + 2);
+      }
+    }
+  };
+
   Renderer.prototype.thumb = function (def, cw) {
     var key = def.id + ':' + cw;
     if (this.thumbs[key]) return this.thumbs[key];
@@ -755,8 +908,15 @@
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.fillStyle = C.cavity; g.fillRect(0, 0, L.W * tt, L.H * tt);
     for (var r = 0; r < L.H; r++) for (var c = 0; c < L.W; c++) {
-      if (L.grid[r * L.W + c]) { g.fillStyle = C.tileB; g.fillRect(c * tt, r * tt, tt + 0.5, tt + 0.5); }
+      if (L.grid[r * L.W + c] === 1) { g.fillStyle = C.tileB; g.fillRect(c * tt, r * tt, tt + 0.5, tt + 0.5); }
     }
+    // 第3拡張：型（うすい灰色）と壁パネル（赤茶）
+    (L.panels || []).forEach(function (P) {
+      g.fillStyle = 'rgba(200,210,230,0.35)';
+      P.mold.cells.forEach(function (q) { g.fillRect(q[0] * tt + 0.5, q[1] * tt + 0.5, tt - 1, tt - 1); });
+      g.fillStyle = 'rgb(' + C.panel.join(',') + ')';
+      P.cells.forEach(function (q) { g.fillRect(q[0] * tt, q[1] * tt, tt + 0.5, tt + 0.5); });
+    });
     L.blocks.forEach(function (B) {
       g.fillStyle = palette(B.color).base[0];
       B.cells.forEach(function (q) { g.fillRect((B.x + q[0]) * tt + 0.5, (B.y + q[1]) * tt + 0.5, tt - 1, tt - 1); });
@@ -772,9 +932,12 @@
 
   Renderer.prototype.menuLayout = function (n) {
     var cols = n <= 6 ? 3 : 5, rows = Math.ceil(n / cols);
-    var cw = Math.min(this.w * (cols === 3 ? 0.26 : 0.165), (this.h * 0.74 / rows) * (22 / 16) - 20);
+    // 3段のときは、点（面の番号）の段がふえるので間を広く。横にも縦にも収まる大きさにする
+    var gk = rows >= 3 ? 0.3 : 0.17;
+    var cw = Math.min(this.w * (cols === 3 ? 0.26 : 0.165), (this.h * 0.74 / rows) * (22 / 16) - 20,
+      this.w * 0.92 / (cols + (cols - 1) * gk), (this.h * 0.8 - 30) / (rows * 16 / 22 + (rows - 1) * gk + 0.3));
     var ch = cw * 16 / 22;
-    var gap = cw * 0.17;
+    var gap = cw * gk;
     var totalW = cols * cw + (cols - 1) * gap, totalH = rows * ch + (rows - 1) * gap;
     var x0 = (this.w - totalW) / 2, y0 = (this.h - totalH) / 2 + Math.min(30, this.h * 0.03);
     var cards = [];
