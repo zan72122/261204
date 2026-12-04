@@ -467,7 +467,10 @@
       ctx.fillStyle = 'rgba(5,9,15,' + clamp(ui.fade, 0, 1).toFixed(3) + ')';
       ctx.fillRect(0, 0, this.w, this.h);
     }
-    if (ui.menuOpen > 0.01) this.drawMenu(ui, time);
+    if (ui.menuOpen > 0.01) {
+      this.drawMenu(ui, time);
+      this.drawUI(ui, time); // 面えらびを閉じるボタンは上に見せる
+    }
   };
 
   Renderer.prototype.drawEdgeFlash = function (edge) {
@@ -543,33 +546,30 @@
   };
 
   /* ---------- ヒントの手（文字なしで操作を伝える） ---------- */
+  // 指さしの手（指先が (x, y)）。輪郭を先に太く描いてから白で塗り、形の継ぎ目の線を消す
   Renderer.prototype.drawHand = function (x, y, s, press) {
     var ctx = this.ctx;
     ctx.save();
     ctx.translate(x, y);
-    ctx.scale(s * (press ? 0.9 : 1), s * (press ? 0.9 : 1));
+    var k = s * (press ? 0.92 : 1);
+    ctx.scale(k, k);
+    function shapes() {
+      ctx.beginPath(); rrect(ctx, -0.115, 0, 0.23, 0.62, 0.115, 0.115, 0.04, 0.04);           // 人さし指
+      ctx.moveTo(0.4, 0.62); rrect(ctx, -0.2, 0.36, 0.58, 0.58, 0.14, 0.16, 0.22, 0.2);       // 手のひら
+      ctx.moveTo(0.25, 0.42); ctx.arc(0.16, 0.42, 0.095, 0, Math.PI * 2);                     // 折った指
+      ctx.moveTo(0.37, 0.48); ctx.arc(0.29, 0.48, 0.085, 0, Math.PI * 2);
+      ctx.moveTo(0.41, 0.56); ctx.arc(0.355, 0.57, 0.065, 0, Math.PI * 2);
+      ctx.moveTo(-0.14, 0.62); ctx.ellipse(-0.23, 0.6, 0.085, 0.17, -0.55, 0, Math.PI * 2);   // 親指
+    }
     ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(18,28,48,0.95)';
+    ctx.lineWidth = 0.13;
+    shapes(); ctx.stroke();
     ctx.fillStyle = '#ffffff';
-    ctx.strokeStyle = 'rgba(20,30,50,0.9)';
-    ctx.lineWidth = 0.06;
-    ctx.beginPath();
-    // 人さし指（先端が (0,0)）
-    rrect(ctx, -0.12, 0, 0.24, 0.62, 0.12, 0.12, 0, 0);
-    ctx.fill(); ctx.stroke();
-    ctx.beginPath();
-    // 手のひら
-    rrect(ctx, -0.16, 0.42, 0.56, 0.5, 0.1, 0.18, 0.22, 0.2);
-    ctx.fill(); ctx.stroke();
-    // 折った指のふくらみ
-    ctx.beginPath();
-    ctx.arc(0.2, 0.46, 0.11, Math.PI, 0); ctx.arc(0.35, 0.5, 0.09, Math.PI, 0);
-    ctx.fill(); ctx.stroke();
-    // 親指
-    ctx.beginPath();
-    rrect(ctx, -0.34, 0.5, 0.24, 0.16, 0.08, 0.08, 0.08, 0.08);
-    ctx.fill(); ctx.stroke();
-    // 指をもう一度描いて手のひらの線を隠す
-    ctx.beginPath(); ctx.fillRect(-0.09, 0.4, 0.18, 0.1);
+    shapes(); ctx.fill();
+    // 爪
+    ctx.fillStyle = 'rgba(255,214,190,0.9)';
+    ctx.beginPath(); rrect(ctx, -0.065, 0.05, 0.13, 0.13, 0.06, 0.06, 0.03, 0.03); ctx.fill();
     ctx.restore();
   };
 
@@ -604,8 +604,8 @@
     var t = time % 1.5;
     ctx.globalAlpha = a;
     // 背景の丸
-    ctx.fillStyle = 'rgba(8,14,26,0.45)';
-    ctx.beginPath(); ctx.arc(cx, cy + T * 0.3, T * 1.9, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(8,14,26,0.38)';
+    ctx.beginPath(); ctx.arc(cx, cy + T * 0.3, T * 1.8, 0, Math.PI * 2); ctx.fill();
     var g = hint.gesture;
     if (g === 'drag-left' || g === 'drag-right') {
       var d = g === 'drag-left' ? -1 : 1;
@@ -666,7 +666,7 @@
     var cols = 3, rows = Math.ceil(n / cols);
     var cw = Math.min(this.w * 0.26, (this.h * 0.78 / rows) * (22 / 16) - 20);
     var ch = cw * 16 / 22;
-    var gap = cw * 0.1;
+    var gap = cw * 0.17;
     var totalW = cols * cw + (cols - 1) * gap, totalH = rows * ch + (rows - 1) * gap;
     var x0 = (this.w - totalW) / 2, y0 = (this.h - totalH) / 2 + Math.min(30, this.h * 0.03);
     var cards = [];
@@ -704,11 +704,11 @@
       ctx.lineWidth = current ? 6 : 4;
       ctx.strokeStyle = cleared ? '#62e02a' : current ? '#ffd23a' : 'rgba(150,176,214,0.65)';
       ctx.beginPath(); rrect(ctx, 0, 0, cd.w, cd.h, rad, rad, rad, rad); ctx.stroke();
-      // 面の番号は文字でなく「点の数」で表す
-      var dots = i + 1, dr = cd.w * 0.035;
+      // 面の番号は文字でなく「点の数」で表す（カードの下）
+      var dots = i + 1, dr = cd.w * 0.03, dg = dr * 2.9;
       for (var k = 0; k < dots; k++) {
-        ctx.fillStyle = '#ffffff';
-        ctx.beginPath(); ctx.arc(cd.w * 0.1 + k * dr * 2.8, cd.h - dr * 2.2, dr, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = current ? '#ffd23a' : '#ffffff';
+        ctx.beginPath(); ctx.arc(cd.w / 2 + (k - (dots - 1) / 2) * dg, cd.h + dr * 2.1, dr, 0, Math.PI * 2); ctx.fill();
       }
       if (cleared) {
         var cr = cd.w * 0.11;

@@ -112,6 +112,7 @@
     this.hintState = (this.def.hints || []).map(function () { return { t: 0, done: false, seen: 0, wasTrue: false }; });
     this.gestureUsed = {};
     this.lastProgress = 0;
+    this.lastJump = 0;
     this.lastAction = 0;
     this.ui.rewindPulse = 0;
     this.pending = { jump: false, detach: false, skip: false, flickDir: 0 };
@@ -541,15 +542,16 @@
     var w = this.world;
     if (Math.random() < dt * 40) {
       this.burst(rand(1, w.W - 1), -0.5, 1, {
-        speed: [0.5, 2], angle: Math.PI / 2, spread: 0.6, life: [2.2, 3.4], size: [0.16, 0.3],
+        speed: [1.5, 3.5], angle: Math.PI / 2, spread: 0.5, life: [3.8, 5], size: [0.16, 0.3],
         colors: ['#ffe36a', '#b8ff8a', '#ffffff', '#ffb347', '#8fd3ff'], kind: 'star', g: 2.5, drag: 0.6, shrink: false
       });
     }
     if (Math.random() < dt * 2.5) Sfx.merge(2 + ((Math.random() * 14) | 0));
     if (this.celebrate <= 0) {
+      // 面えらびを開き、うしろでは第1面を用意しておく（もう一回あそべる）
       this.celebrate = 0;
-      this.fx.edge.hold = false;
       this.ui.menuTarget = 1;
+      this.loadLevel(0);
     }
   };
 

@@ -9,7 +9,8 @@
   var DEAD = 14;        // 左右ドラッグの遊び（px）
   var LEASH = 30;       // 基準点が指についてくる距離（向きをすぐ変えられる）
   var FLICK_DIST = 22;  // 上フリックに必要な移動量（px）
-  var FLICK_V = 0.3;    // 上フリックに必要な速さ（px/ms）
+  var FLICK_V = 0.25;   // 上フリックに必要な速さ（px/ms）
+  var SLOW_UP = 48;     // ゆっくりでも、指をこれだけ上へ動かしたらジャンプ（5歳児向け）
   var FLICK_WIN = 160;  // フリック判定の時間窓（ms）
   var TAP_MS = 300, TAP_MOVE = 22, DOUBLE_MS = 450, DOUBLE_DIST = 100;
 
@@ -51,6 +52,10 @@
       document.addEventListener(n, function (e) { e.preventDefault(); }, { passive: false });
     });
     document.addEventListener('touchmove', function (e) { e.preventDefault(); }, { passive: false });
+    // iOS は指を離したとき（touchend）でないと音を起こせないことがある
+    ['touchend', 'pointerup', 'click'].forEach(function (n) {
+      document.addEventListener(n, function () { if (self.opts.onAny) self.opts.onAny(); }, true);
+    });
     root.addEventListener('keydown', function (e) { self.keydown(e); });
     root.addEventListener('keyup', function (e) { self.keys[e.code] = false; });
     root.addEventListener('blur', function () { self.keys = {}; self.reset(); });
@@ -85,6 +90,7 @@
     this.maxMove = 0;
     this.samples = [{ x: p.x, y: p.y, t: t }];
     this.flickArmed = true;
+    this.low = { x: p.x, y: p.y };
     this.touchHeld = true;
     this.touchDir = 0;
     this.flickDrift = 0;
@@ -127,13 +133,19 @@
       // 指が上へ動くのをやめたら、次のフリックを受け付ける
       var prev = s[Math.max(0, s.length - 4)];
       var vy = (cur.y - prev.y) / Math.max(1, cur.t - prev.t);
-      if (vy > -0.08) this.flickArmed = true;
+      if (vy > -0.08) { this.flickArmed = true; this.low = { x: cur.x, y: cur.y }; }
       return;
     }
+    // いちばん下の点（ゆっくりスワイプ用）
+    if (!this.low || cur.y > this.low.y || Math.abs(cur.x - this.low.x) > SLOW_UP * 1.5) this.low = { x: cur.x, y: cur.y };
     var base = s[0];
     for (var i = 1; i < s.length - 1; i++) if (s[i].y > base.y) base = s[i];
     var dy = cur.y - base.y, dxx = cur.x - base.x, dt = Math.max(1, cur.t - base.t);
-    if (-dy >= FLICK_DIST && (-dy / dt) >= FLICK_V && -dy > 0.55 * Math.abs(dxx)) {
+    var fast = -dy >= FLICK_DIST && (-dy / dt) >= FLICK_V && -dy > 0.55 * Math.abs(dxx);
+    var slowUp = this.low.y - cur.y, slowDx = cur.x - this.low.x;
+    var slow = slowUp >= SLOW_UP && slowUp > 0.9 * Math.abs(slowDx);
+    if (slow && !fast) { dy = -slowUp; dxx = slowDx; }
+    if (fast || slow) {
       this.flickArmed = false;
       var fd = Math.abs(dxx) > 0.45 * (-dy) ? (dxx > 0 ? 1 : -1) : 0;
       this.edges.jump = true;

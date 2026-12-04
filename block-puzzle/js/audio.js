@@ -5,10 +5,11 @@
 (function (root) {
   'use strict';
 
-  var ctx = null, master = null, noiseBuf = null;
+  var ctx = null, master = null, noiseBuf = null, unlocked = false;
   var PENTA = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66, 1318.51, 1567.98, 1760.0, 2093.0];
 
   function unlock() {
+    if (unlocked && ctx && ctx.state === 'running') return;
     try {
       if (!ctx) {
         var AC = root.AudioContext || root.webkitAudioContext;
@@ -25,6 +26,7 @@
       // iOS 対策：無音を一瞬鳴らす
       var o = ctx.createOscillator(), g = ctx.createGain();
       g.gain.value = 0; o.connect(g); g.connect(master); o.start(); o.stop(ctx.currentTime + 0.01);
+      unlocked = ctx.state === 'running';
     } catch (e) { /* 音が出なくても遊べる */ }
   }
 
