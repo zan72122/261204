@@ -1,0 +1,39 @@
+<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;height:100%;overflow:hidden}canvas{width:100%;height:100%;display:block}</style></head><body>
+<canvas id="cv"></canvas>
+<script type="module">
+import { ITEMS, BY_ID } from '../js/catalog.js';
+import { loadAll, FX, litSprite } from '../js/assets.js';
+import { buildTextures, TEX } from '../js/textures.js';
+import { Renderer } from '../js/render.js';
+import { chooseStyle, spriteLight, AXES } from '../js/style.js';
+const q = new URLSearchParams(location.search);
+buildTextures(); FX.grain = TEX.grain;
+await loadAll();
+const S = BY_ID[q.get('s') || 'man'], B = BY_ID[q.get('b') || 'tower'];
+const R = new Renderer(document.getElementById('cv'));
+R.resize(innerWidth, innerHeight, 1);
+const force = {};
+for (const k of Object.keys(AXES)) if (q.get(k)) force[k] = AXES[k][+q.get(k)];
+const st = chooseStyle(S, B, q.get('m') || 'h', +(q.get('seed') || 1), force);
+if (q.get('set')) st.set = q.get('set');
+R.setStyle(st);
+R.style.L = spriteLight(st, S);
+const lS = litSprite(S, spriteLight(st, S)), lB = litSprite(B, spriteLight(st, B));
+const ents = [];
+const bx = 0;
+ents.push({ it: B, x: bx, y: B.vis.h / 2, z: 0, lit: lB, order: 0 });
+const n = Math.round(B.vis.uh / S.vis.uh);
+const sx = bx - B.vis.w / 2 - S.vis.w * 0.7;
+const frac = +(q.get('frac') || 1);
+const nn = Math.round(n * frac);
+if (nn > 300) ents.push({ type: 'column', it: S, x: sx, y0: 0, n: nn, z: 0, lit: lS, order: 1 });
+else for (let i = 0; i < nn; i++) ents.push({ it: S, x: sx, y: i * S.vis.uh + S.vis.h / 2, z: 0, lit: lS, order: 1 + i });
+const cam = R.cam;
+const top = Math.max(B.vis.h, nn * S.vis.uh);
+const zoom = +(q.get('zoom') || 1);
+cam.s = innerHeight / (top * 1.35) * zoom; cam.cy = top * 0.5 / zoom + (zoom > 1 ? 0 : 0); cam.cx = (sx + bx + B.vis.w / 2) / 2;
+if (zoom > 1) { cam.cx = sx; cam.cy = innerHeight / cam.s * 0.4; }
+cam.eyeK = st.params.cam.eyeK; cam.persp = st.params.cam.persp;
+R.frame({ ents }, 1);
+document.title = 'done ' + JSON.stringify(st.words) + ' set=' + st.set + ' n=' + n;
+</script></body></html>
