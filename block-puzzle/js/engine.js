@@ -77,6 +77,8 @@
   //           '_' 重さスイッチの板 / '|' 扉（スイッチが押されている間だけ開く）
   //           def.seesaw = { range }、def.switch = { need: 必要な重さ }、def.wind = [{ x0, y0, x1, y1, dir, min }]
   // 第5拡張： def.paints = { 英大文字: '色' } の文字は「絵の具の泉」（床の一部で固い。上に乗ると、その色に塗り替わる）
+  //           def.exit = { size: マス数, color: '色', shape: '型の文字' }（ちょうど判定のゴール。書いた条件をすべて満たす体だけが入れる）
+  //           shape の型の文字は、その形の体がゴールに触れるときにいる場所に置く（絵だけ。パネルは要らない）
   function parseLevel(def) {
     var rows = def.map;
     var H = rows.length, W = rows[0].length;
@@ -134,10 +136,21 @@
     if ((panL.length || panR.length) && (!panL.length || !panR.length || !pivot)) throw new Error('level ' + def.id + ': seesaw needs < > ^');
     if (plate.length && !(def.switch && def.switch.need > 0)) throw new Error('level ' + def.id + ': switch needs def.switch.need');
     if (gates.length && !plate.length) throw new Error('level ' + def.id + ': door needs a switch');
+    // ちょうど判定のゴール
+    var exit = null;
+    if (def.exit) {
+      exit = { size: def.exit.size || 0, color: def.exit.color || null, shape: null };
+      if (def.exit.shape) {
+        var sc = moldCells[def.exit.shape];
+        if (!sc) throw new Error('level ' + def.id + ': exit shape ' + def.exit.shape + ' has no cells');
+        exit.shape = { letter: def.exit.shape, cells: sc, key: shapeKey(sc) };
+        if (exit.size && exit.size !== sc.length) throw new Error('level ' + def.id + ': exit size and shape disagree');
+      }
+    }
     return {
       W: W, H: H, grid: grid, blocks: blocks, spawn: spawn, goal: goal, heroColor: def.heroColor || 'yellow', panels: panels,
       seesaw: panL.length ? { left: panL, right: panR, pivot: pivot } : null, plate: plate.length ? plate : null, gates: gates,
-      fountains: fountains
+      fountains: fountains, exit: exit
     };
   }
 
@@ -262,8 +275,11 @@
     this.finished = false;
     this._relCache = null;
     this.stats = { merges: 0, detaches: 0, respawns: 0, jumps: 0, transfers: 0, pushes: 0, breaks: 0, bounces: 0, gates: 0, paints: 0 };
+    this._refusing = false;
     // 第5拡張：絵の具の泉（マスの番号 → 色）
     this.fountains = L.fountains;
+    this.exit = L.exit;
+    this.exitMatched = false;
     this.paintAt = {};
     for (var fi = 0; fi < L.fountains.length; fi++) this.paintAt[L.fountains[fi].y * L.W + L.fountains[fi].x] = L.fountains[fi].color;
     // 第4拡張：動く床（シーソーの座席・スイッチの板）、扉、風
@@ -557,7 +573,7 @@
     if (this.fountains.length) this.checkPaint();
     this.checkMerges();
     this.checkPanels(input.dir && input.held ? input.dir : dir);
-    this.checkGoal();
+    this.checkGoal(input.dir && input.held ? input.dir : dir);
     this.checkPit();
     this.decayOffsets(dt);
   };
@@ -1332,8 +1348,47 @@
     }
   };
 
-  World.prototype.checkGoal = function () {
+  // ちょうど判定：ゴールの条件（大きさ・色・形）を今の体がすべて満たしているか。条件のないゴールはいつでも入れる
+  World.prototype.exitOk = function () {
+    var X = this.exit;
+    if (!X) return true;
+    var rel = this.bodyRel();
+    if (X.size && rel.length !== X.size) return false;
+    if (X.color && this.body.color !== X.color) return false;
+    if (X.shape && shapeKey(rel) !== X.shape.key) return false;
+    return true;
+  };
+
+  World.prototype.checkGoal = function (dir) {
     var ov = contactOverlap(this.bodyAbs(), [[this.goal.x, this.goal.y]]);
+    if (this.exit) {
+      var okNow = this.exitOk();
+      if (okNow !== this.exitMatched) { this.exitMatched = okNow; this.emit(okNow ? 'exitMatch' : 'exitUnmatch', {}); }
+      if (ov >= CFG.GOAL_OVERLAP && !okNow) {
+        // 条件に合わない体は入れない：ゴールは固いまま。横から押し当たったら、パネルと同じように少し跳ね返す
+        var b = this.body, gx = this.goal.x, side = 0;
+        var ba = this.bodyAbs();
+        for (var i = 0; i < ba.length; i++) {
+          var ovy = Math.min(ba[i][1] + 1, this.goal.y + 1) - Math.max(ba[i][1], this.goal.y);
+          if (ovy < CFG.PANEL_OVERLAP) continue;
+          if (Math.abs(gx - (ba[i][0] + 1)) <= CFG.TOUCH) side = 1;
+          else if (Math.abs(ba[i][0] - (gx + 1)) <= CFG.TOUCH) side = -1;
+        }
+        if (side !== 0 && dir === side && !b.knock && b.bounceCool <= 0) {
+          b.knock = { dir: -side, left: CFG.KNOCK_DIST, ground: b.grounded ? b.y : null };
+          b.vx = 0;
+          if (b.grounded) { b.vy = -CFG.KNOCK_HOP; b.grounded = false; b.coyote = 0; }
+          b.bounceCool = CFG.BOUNCE_COOL;
+          this.stats.bounces++;
+          this.emit('goalRefuse', { side: side, x: b.x, y: b.y, size: this.bodyRel().length, color: b.color });
+        } else if (!this._refusing) {
+          this.emit('goalRefuse', { side: 0, x: b.x, y: b.y, size: this.bodyRel().length, color: b.color });
+        }
+        this._refusing = true;
+        return;
+      }
+      this._refusing = ov >= CFG.GOAL_OVERLAP && !okNow;
+    }
     if (ov >= CFG.GOAL_OVERLAP) {
       this.state = 'clear';
       this.clearT = 0;
