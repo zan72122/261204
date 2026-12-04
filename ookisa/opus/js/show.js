@@ -326,6 +326,7 @@ export class Show {
     else if (this.phase === 'hold') this.updateHold(dt);
     else if (this.phase === 'real' || this.phase === 'after') { this.real.update(dt); if (this.phase === 'real' && this.real.done) { this.phase = 'after'; this.phaseT = 0; } }
     else if (this.phase === 'rewind') this.updateRewind(dt);
+    if (this.phase === 'hold' || this.phase === 'after') this.updatePokes(dt);
     // まほうの線
     const lineOn = (this.phase === 'hold' || (this.phase === 'build' && this.sch && this.t > this.sch.T * 0.6)) ? 1 : 0;
     this.lineA += (lineOn - this.lineA) * Math.min(1, dt * 4);
@@ -444,10 +445,51 @@ export class Show {
     }
   }
 
+  // 星を数えている途中で押したら、一気に最後まで
+  skipBuild() {
+    if (this.phase !== 'build' || !this.sch) return;
+    if (this.t < this.sch.T - 0.6) { this.quietCount = true; this.lastCount = this.sch.N; this.t = this.sch.T - 0.5; }
+  }
+  // 場面の中の品物をつつく：ぴょんとはねて、名前を言う
+  poke(X, Y) {
+    const R = this.app.R, cam = R.cam;
+    let best = null, bd = 1e9;
+    for (const e of this.ents) {
+      if (!e.it || e.type || e.hidden || e.draw) continue;
+      const G = R.entGeom(e), k = cam.s * cam.k(e.z || 0);
+      const ex = cam.X(e.x, e.z || 0), ey = cam.Y(e.y, e.z || 0);
+      const hw = Math.max(22, G.bw * k / 2), hh = Math.max(22, G.bh * k / 2);
+      const dx = (X - ex) / hw, dy = (Y - ey) / hh, d = dx * dx + dy * dy;
+      if (d < 1.2 && d < bd) { bd = d; best = e; }
+    }
+    if (!best) return false;
+    if (this.phase === 'build' || this.phase === 'rewind') return true;
+    const e = best, it = e.it;
+    if (e.pokeT != null && e.pokeT < 0.4) return true;
+    e.pokeT = 0; e.pokeY = e.y;
+    Snd.boing(it.vis.h > 2 ? 0.6 : it.vis.h > 0.5 ? 0.9 : 1.3);
+    const now = performance.now();
+    if (!this.lastPokeSay || now - this.lastPokeSay > 1400) { this.lastPokeSay = now; Snd.say(it.voice && Math.random() < 0.5 ? it.voice : it.name, { rate: 1.05, pitch: 1.2 }); }
+    this.fx.sparkle(e.x, e.y + it.vis.h * 0.4, e.z || 0, Math.max(it.vis.w, it.vis.h) * 0.5, 4);
+    return true;
+  }
+  updatePokes(dt) {
+    for (const e of this.ents) {
+      if (e.pokeT == null) continue;
+      e.pokeT += dt;
+      const k = e.pokeT / 0.55;
+      if (k >= 1) { e.y = e.pokeY; e.pokeT = null; e.sq = 1; continue; }
+      const h = e.it.vis.h * 0.25;
+      e.y = e.pokeY + Math.sin(k * Math.PI) * h;
+      e.sq = k < 0.15 ? 1 - Math.sin(k / 0.15 * Math.PI) * 0.12 : 1 + Math.sin(k * Math.PI) * 0.05;
+    }
+  }
+
   // ---------- まほう → 現実 ----------
   canReal() { return this.phase === 'hold'; }
   goReal() {
     if (this.phase !== 'hold') return false;
+    for (const e of this.ents) if (e.pokeT != null) { e.y = e.pokeY; e.pokeT = null; e.sq = 1; }
     if (this.drops) { for (const e of this.drops) this.ents.splice(this.ents.indexOf(e), 1); this.drops.length = 0; }
     this.phase = 'real'; this.phaseT = 0;
     this.real = new Real(this);
@@ -477,15 +519,17 @@ export class Show {
       e.sq = r.from.sq + (1 - r.from.sq) * k;
       e.alpha = r.from.alpha + (1 - r.from.alpha) * k;
       e.tintA = (e.tintA || 0) * (1 - k);
-      if (k > 0.5) e.flip = e.homeFlip != null ? e.homeFlip : (e.role === 'B' ? this.bEnt.homeFlip || false : false);
+      if (k > 0.5) e.flip = e.homeFlip != null ? e.homeFlip : false;
+      if (e.sx2) e.sx2 = 1 + (e.sx2 - 1) * (1 - k);
       if (Math.random() < dt * 3 && e.it) this.fx.sparkle(e.x, e.y, e.z || 0, Math.max(e.it.vis.h, e.it.vis.w) * 0.6, 1);
     }
     if (this.lod) { this.lod.hidden = false; this.lod.alpha = k; }
     if (this.rows) for (const r of this.rows) { r.hidden = false; r.alpha = k; }
-    if (this.mass) { this.mass.hidden = false; this.mass.alpha = k; this.bEnt.ghost = k; }
+    if (this.mass) { this.mass.hidden = false; this.mass.alpha = Math.max(k, this.mass.alpha ?? 0); this.mass.fill = Math.max(this.mass.fill, k); this.bEnt.ghost = k; }
     this.camGoal = this.finalCam();
     if (this.phaseT > 1.4) {
-      for (const r of this.rew) { const e = r.e; e.x = e.home.x; e.y = e.home.y; e.z = e.home.z; e.rot = 0; e.sq = 1; e.alpha = 1; e.tint = null; e.tintA = 0; e.vx = e.vy = e.vr = 0; }
+      for (const r of this.rew) { const e = r.e; e.x = e.home.x; e.y = e.home.y; e.z = e.home.z; e.rot = 0; e.sq = 1; e.sx2 = 1; e.alpha = 1; e.tint = null; e.tintA = 0; e.vx = e.vy = e.vr = 0; e.hidden = false; }
+      if (this.mass) { this.mass.fill = 1; this.mass.alpha = 1; }
       this.phase = 'hold'; this.phaseT = 0;
       this.real = null;
     }
@@ -525,12 +569,16 @@ export class Show {
     const S = this.S, B = this.B, cam = R.cam;
     if (this.nearSame) return null;
     const px = Math.min(S.vis.h, S.vis.w) * cam.s;
-    const want = px < 14 && (this.phase === 'hold' || this.phase === 'rewind' || (this.phase === 'build' && this.t > this.sch.T * 0.85));
+    const realOK = (this.phase === 'real' || this.phase === 'after') && this.place === 'col' && this.real && !this.lod;
+    const want = px < 14 && (realOK || this.phase === 'hold' || this.phase === 'rewind' || (this.phase === 'build' && this.t > this.sch.T * 0.85));
     if (!want) return null;
     const H = this.app.H, W = this.app.W, sf = this.safe();
     const r = Math.min(150, H * 0.15);
     let f, ax, ay;
-    if (this.place === 'col') {
+    if (realOK) {
+      f = { x: this.colX + this.real.dir * S.vis.h * 1.2, y: S.vis.h * 1.1, z: 0, Vh: S.vis.h * 4.2 };
+      ax = cam.X(f.x); ay = cam.Y(S.vis.h * 0.3);
+    } else if (this.place === 'col') {
       f = { x: this.colX + S.vis.w * 0.35, y: S.vis.h * 1.5, z: 0, Vh: S.vis.h * 3.4 };
       ax = cam.X(this.colX); ay = cam.Y(S.vis.h * 0.5);
     } else if (this.place === 'top' || this.place === 'ground') {

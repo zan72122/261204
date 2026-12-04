@@ -46,8 +46,14 @@ function wpick(R, table) {
 }
 
 // 語彙を選ぶ（S=小さい方, B=大きい方, mode, seed）
+function hash(n) {
+  let h = (n | 0) ^ 0x9e3779b9;
+  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b); h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35); h ^= h >>> 16;
+  return (h >>> 0) || 1;
+}
 export function chooseStyle(S, B, mode, seed, force) {
-  const R = rng(seed * 2654435761 + 97);
+  const R = rng(hash(Math.floor(seed) + hash(S.id.length * 131 + B.id.length * 7 + mode.charCodeAt(0))));
+  R(); R(); R();
   const ns = nature(S), nb = nature(B);
   const anyLiquid = ns.liquid || nb.liquid;
   const anyLiving = ns.living || nb.living;
@@ -60,7 +66,7 @@ export function chooseStyle(S, B, mode, seed, force) {
     'フォトリアル': 3,
     'ハイパーリアル': 2 + (ns.shiny || nb.shiny ? 1 : 0),
     'シネマティックリアル': 2 + (hugeScene ? 1.5 : 0),
-    '図鑑的・博物画的': 1.5 + (ns.living && nb.living ? 1.5 : 0) + (B.kind === 'animal' ? 1 : 0),
+    '図鑑的・博物画的': 1.0 + (ns.living && nb.living ? 1 : 0) + (B.kind === 'animal' ? 0.5 : 0),
     '顕微鏡的': small === 'tiny' && !hugeScene ? 4 : 0,
     'ジオラマ・ミニチュア感': (hugeScene || big === 'large') && ratio > 3 ? 3 : 0.3,
     'ストップモーション風': (ns.soft || ns.furry || S.kind === 'food' ? 2 : 0.6) * (hugeScene ? 0.3 : 1),

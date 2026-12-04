@@ -61,6 +61,7 @@ export function cleanImage(img, params = {}, maxSide = 1024) {
       const z = zones[k], b = z.box;
       if (fx < b[0] || fx > b[2] || fy < b[1] || fy > b[3]) continue;
       if (z.ell) { const ex = (fx - z.ell[0]) / z.ell[2], ey = (fy - z.ell[1]) / z.ell[3]; if (ex * ex + ey * ey < 1) continue; }
+      if (z.edge) { const [ax, ay, bx, by] = z.edge; const xl = ax + (bx - ax) * (fy - ay) / (by - ay); if (fx > xl) continue; }
       return k;
     }
     return -1;

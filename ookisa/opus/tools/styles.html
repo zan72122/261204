@@ -1,0 +1,28 @@
+<!doctype html><html><head><meta charset="utf-8"></head><body><pre id="o"></pre>
+<script type="module">
+import { ITEMS, BY_ID, sizeOf } from '../js/catalog.js';
+import { loadAll, FX } from '../js/assets.js';
+import { buildTextures, TEX } from '../js/textures.js';
+import { chooseStyle, SET_NAMES } from '../js/style.js';
+import { autoMode } from '../js/show.js';
+buildTextures(); FX.grain = TEX.grain;
+await loadAll();
+const P = [['man','tower','h',20261204,'デモ（固定）'],['ant','apple'],['block','pudding'],['pudding','dino'],['apple','elephant'],['cup','bathtub'],['icecream','dog'],['ball','car'],['cat','bus'],['bucket','pool'],['teddy','rocket'],['balloon','whale'],['dog','shinkansen'],['futon','house'],['girl','giraffe'],['bathtub','pool'],['man','dome'],['car','whale'],['elephant','house'],['bus','tower'],['giraffe','rocket'],['dino','dome'],['house','tower'],['whale','fuji'],['shinkansen','fuji'],['pool','dome'],['rocket','tower'],['dome','fuji'],['ant','fuji'],['cup','pool'],['girl','man'],['apple','apple']];
+const MN = { h: 'たかさ', w: 'よこ', a: 'ひろさ', v: 'かさ' };
+const rows = [];
+let i = 1;
+for (const p of P) {
+  const a = BY_ID[p[0]], b = BY_ID[p[1]];
+  const seed = p[3] || i * 7919;
+  const m = p[2] || autoMode(a, b, seed);
+  const [S, B] = sizeOf(a, m) <= sizeOf(b, m) ? [a, b] : [b, a];
+  const force = p[4] ? { light: '黄金時間帯', camera: '広角', real: 'シネマティックリアル' } : undefined;
+  const st = chooseStyle(S, B, m, seed, force);
+  if (p[4]) st.set = 'street';
+  const w = st.words;
+  rows.push(`| ${p[4] ? p[4] + '：' : ''}${a.name} × ${b.name} | ${MN[m]} | ${SET_NAMES[st.set]} | ${w.light} | ${w.camera} | ${w.color} | ${w.texture} | ${w.motion} | ${w.real} |`);
+  i++;
+}
+document.getElementById('o').textContent = rows.join('\n');
+document.title = 'done';
+</script></body></html>

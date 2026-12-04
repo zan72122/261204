@@ -197,6 +197,7 @@ function fastForward(sec) {
 app.fastForward = fastForward;
 app.startShow = startShow;
 app.starTap = starTap;
+app.renderNow = () => render();
 
 // ---------- 毎フレーム ----------
 function step(dt) {
