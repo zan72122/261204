@@ -64,7 +64,14 @@
   var Sfx = {
     unlock: unlock,
     jump: function () { tone('sine', 330, 700, 0.16, 0.22); },
-    land: function (v) { var k = Math.min(1, Math.max(0.2, (v || 4) / 8)); tone('sine', 150, 70, 0.1, 0.22 * k); },
+    // 着地。第4拡張の面では n＝重さ（マス数）を渡す：重いほど低く、長く、どしんと響く（n が 0 なら今までどおり）
+    land: function (v, n) {
+      var k = Math.min(1, Math.max(0.2, (v || 4) / 8));
+      if (!n) { tone('sine', 150, 70, 0.1, 0.22 * k); return; }
+      var p = 1 / (1 + 0.16 * (n - 1));
+      tone('sine', 165 * p, 75 * p, 0.1 + 0.025 * Math.min(n, 8), 0.22 * k * Math.min(1.5, 1 + 0.07 * (n - 1)));
+      if (n >= 3) { tone('sine', 70 * p, 38, 0.22, 0.2 * k); noise(0.14, 0.05 * k, 320, 120); }
+    },
     step: function () { tone('sine', 220, 180, 0.05, 0.06); },
     bonk: function () { tone('square', 140, 110, 0.06, 0.05); },
     merge: function (size) {
@@ -97,6 +104,26 @@
     boing: function () { tone('sine', 300, 140, 0.16, 0.2); tone('triangle', 520, 380, 0.09, 0.05, 0.02); },
     ping: function () { tone('sine', 1320, 1320, 0.12, 0.05); tone('sine', 1980, 1980, 0.16, 0.035, 0.07); },
     notransfer: function () { tone('sine', 260, 230, 0.07, 0.08); tone('sine', 230, 260, 0.07, 0.06, 0.07); },
+    // 第4拡張：シーソーがきしむ（傾く向きで少し高さを変える）／止まって、ごとん
+    creak: function (dir) {
+      var f = dir === 0 ? 120 : dir < 0 ? 105 : 135;
+      tone('sawtooth', f, f * 0.8, 0.45, 0.035);
+      tone('triangle', f * 2, f * 1.7, 0.35, 0.04, 0.05);
+      noise(0.4, 0.03, 500, 260);
+    },
+    thunk: function () { tone('sine', 95, 50, 0.16, 0.2); noise(0.1, 0.05, 400, 150); },
+    // 重さスイッチ：重さが増えるたびに小さく（あと少しほど高く）／入る（かちっ＋上がる2音）／切れる（かちっ＋下がる）
+    tick: function (f) { var h = 520 + 520 * Math.min(1, f || 0); tone('sine', h, h, 0.07, 0.07); tone('square', 2400, 2000, 0.02, 0.015); },
+    switchOn: function () {
+      tone('square', 2600, 1800, 0.025, 0.03); noise(0.04, 0.06, 3000, 1500);
+      tone('triangle', 784, 784, 0.16, 0.16, 0.05); tone('triangle', 1175, 1175, 0.28, 0.14, 0.14);
+    },
+    switchOff: function () { tone('square', 1800, 1300, 0.025, 0.025); tone('triangle', 660, 440, 0.16, 0.1, 0.03); },
+    // 扉：すべって開く（ごろごろ上がる）／閉まる（下がって、ごとん）
+    doorOpen: function () { noise(0.45, 0.07, 250, 900); tone('sine', 110, 180, 0.4, 0.08); },
+    doorClose: function () { noise(0.3, 0.06, 800, 200); tone('sine', 120, 55, 0.18, 0.16, 0.22); },
+    // 風に入った：ひゅう
+    whoosh: function () { noise(0.5, 0.06, 700, 2600); noise(0.4, 0.03, 2600, 900, 0.18); },
     clear: function () {
       var notes = [523.25, 659.25, 783.99, 1046.5];
       for (var i = 0; i < notes.length; i++) tone('triangle', notes[i], notes[i], 0.32, 0.25, i * 0.09);

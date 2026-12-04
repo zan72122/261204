@@ -47,7 +47,9 @@
       hitstop: 0,
       shake: 0,
       // 第3拡張：パネルの揺れ・形が合ったときの明るさ・型の光・割れた瞬間の白い残像
-      panelBump: {}, panelHot: {}, moldGlow: {}, panelGhosts: []
+      panelBump: {}, panelHot: {}, moldGlow: {}, panelGhosts: [],
+      // 第4拡張：扉の開き具合（0＝閉・1＝開）、スイッチに乗っている重さ（増えたら小さく鳴らす）、シーソーが動いているか
+      gateK: 0, swW: 0, ssMoving: false
     };
   }
 
@@ -118,6 +120,7 @@
     fx.squashX = fx.squashY = 1; fx.sqVX = fx.sqVY = 0;
     fx.wiggle = {}; fx.eyeMove = null; fx.eyePrev = null;
     fx.panelBump = {}; fx.panelHot = {}; fx.moldGlow = {}; fx.panelGhosts.length = 0; fx.shake = 0;
+    fx.gateK = 0; fx.swW = 0; fx.ssMoving = false;
     fx.eyes.mood = 'normal'; fx.eyes.moodT = 0;
     fx.hint = null;
     this.hintState = (this.def.hints || []).map(function () { return { t: 0, done: false, seen: 0, wasTrue: false }; });
@@ -254,6 +257,9 @@
     // 第3拡張：パネルに跳ね返されたあと／体のブロック数の上限
     if (h.bounced && !(w.stats.bounces > 0)) return false;
     if (h.maxPieces !== undefined && n > h.maxPieces) return false;
+    // 第4拡張：スイッチが入っているとき／シーソーが左へいっぱいに傾いているとき
+    if (h.switchOn !== undefined && !!(w.sw && w.sw.active) !== h.switchOn) return false;
+    if (h.tilted && !(w.seesaw && w.seesaw.d > w.seesaw.range - 0.05)) return false;
     if (h.minX !== undefined && w.body.x < h.minX) return false;
     if (h.when !== 'pieces' && h.maxX !== undefined && w.body.x > h.maxX) return false;
     if (h.block) {
@@ -354,9 +360,12 @@
           break;
         case 'land':
           var k = clamp((e.v || 0) / 8, 0, 1);
-          if (k > 0.2) Sfx.land(e.v);
+          // 第4拡張：重さのある面では、重い体ほど低い音で着地し、画面が大きく揺れる（文字・数字を使わずに重さを伝える）
+          var heavy = w.weightMode ? (e.n || 1) : 0;
+          if (k > 0.2) Sfx.land(e.v, heavy);
+          if (heavy > 1 && k > 0.2) fx.shake = Math.max(fx.shake, clamp(0.16 * (heavy - 1), 0, 0.9) * k);
           fx.sqVX += 5 * k; fx.sqVY -= 6 * k;
-          if (k > 0.35) this.feetDust(Math.round(4 + 6 * k));
+          if (k > 0.35) this.feetDust(Math.round(4 + 6 * k + (heavy > 1 ? heavy * 1.5 : 0)));
           break;
         case 'step':
           Sfx.step(); fx.sqVY += 1.5;
@@ -466,7 +475,8 @@
           fx.blockFlash[e.id] = 0.35;
           break;
         case 'blockLand':
-          Sfx.land(e.v * 0.6);
+          Sfx.land(e.v * 0.6, w.weightMode ? (e.n || 1) : 0);
+          if (w.weightMode && e.n > 1) fx.shake = Math.max(fx.shake, clamp(0.1 * (e.n - 1), 0, 0.6) * clamp(e.v / 8, 0, 1));
           this.burst(e.x + 0.5, e.y + 1, 4, { jx: 0.4, speed: [0.5, 1.6], angle: -Math.PI / 2, spread: 1.3, life: [0.2, 0.4], size: [0.05, 0.1], colors: ['rgba(200,215,240,0.8)'], g: 2, drag: 4 });
           break;
         case 'blockRespawn':
@@ -490,6 +500,32 @@
           break;
         case 'introEnd':
           this.lastProgress = w.time;
+          break;
+        // 第4拡張：シーソー・スイッチ・扉・風
+        case 'seesaw':
+          Sfx.creak(e.dir);
+          this.lastProgress = w.time;
+          break;
+        case 'switchOn':
+          Sfx.switchOn();
+          this.lastProgress = w.time;
+          var pl = w.sw.plate.cells;
+          for (var si = 0; si < pl.length; si++) this.burst(pl[si][0] + 0.5, pl[si][1] + w.sw.plate.off, 2, { jx: 0.4, speed: [0.6, 1.8], angle: -Math.PI / 2, spread: 0.9, life: [0.3, 0.55], size: [0.06, 0.11], colors: ['rgba(140,255,230,0.9)', '#ffffff'], g: 1, drag: 3 });
+          break;
+        case 'switchOff':
+          Sfx.switchOff();
+          break;
+        case 'gateOpen':
+          Sfx.doorOpen();
+          fx.shake = Math.max(fx.shake, 0.25);
+          break;
+        case 'gateClose':
+          Sfx.doorClose();
+          fx.shake = Math.max(fx.shake, 0.3);
+          break;
+        case 'windIn':
+          Sfx.whoosh();
+          fx.eyes.mood = 'surprised'; fx.eyes.moodT = 0.5;
           break;
       }
     }
@@ -581,12 +617,33 @@
       if (fx.panelGhosts[gi].t > 0.3) fx.panelGhosts.splice(gi, 1);
     }
 
+    // 第4拡張：扉はすべるように開け閉めする。スイッチに重さが増えたら（まだ足りなくても）小さく鳴らす。
+    // シーソーが止まったら、ごとんと鳴らす。風に流されている間は、体のまわりに風の粒
+    var gateTo = w.gates && w.gates.length && !w.gates[0].solid ? 1 : 0;
+    fx.gateK += clamp(gateTo - fx.gateK, -dt * 2.6, dt * 2.6);
+    if (w.sw) {
+      if (w.sw.weight > fx.swW && w.sw.weight < w.sw.need && w.state === 'play') Sfx.tick(w.sw.weight / w.sw.need);
+      fx.swW = w.sw.weight;
+    }
+    if (w.seesaw) {
+      var moving = Math.abs(w.seesaw.v) > 0.05;
+      if (fx.ssMoving && !moving) { Sfx.thunk(); fx.shake = Math.max(fx.shake, 0.22); }
+      fx.ssMoving = moving;
+    }
+    if (b.blown && w.state === 'play' && Math.random() < dt * 16) {
+      var bbw = w.bodyBounds();
+      this.burst(b.x + (b.blown < 0 ? bbw.maxx + 1.1 : bbw.minx - 0.1), b.y + rand(bbw.miny, bbw.maxy + 1), 1, {
+        speed: [2.5, 4], angle: b.blown < 0 ? Math.PI : 0, spread: 0.15, life: [0.25, 0.45], size: [0.05, 0.08],
+        colors: ['rgba(220,236,255,0.8)'], g: 0, drag: 1
+      });
+    }
+
     // 泡
     for (var q = 0; q < fx.bubbles.length; q++) {
       var bu = fx.bubbles[q];
       bu.y -= bu.v * dt;
       bu.x += Math.sin(this.time * 0.8 + bu.ph) * 0.08 * dt;
-      if (bu.y < -0.5) { bu.y = 16.5; bu.x = rand(0, 22); }
+      if (bu.y < -0.5) { bu.y = w.H + 0.5; bu.x = rand(0, w.W); }
       var c = Math.floor(bu.x), r = Math.floor(bu.y);
       bu.hidden = r >= w.H || w.solid(c, r);
     }
