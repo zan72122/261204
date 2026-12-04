@@ -133,8 +133,67 @@ var cases = [
   { level: 10, name: 'yellow alone cannot reach the ledge', expect: false,
     script: [R(3), J(1), R(1), J(1), R(1)] },
   { level: 10, name: 'yellow pushes the blue b to the wall and jumps from it: too low', expect: false,
-    script: [R(2.5), L(0.15), J(1), W(0.5), J(1), until(1, onLedge10, 'on ledge', 3), R(4), L(0.15), J(1), R(0.5), W(0.4), J(1), R(1)] }
+    script: [R(2.5), L(0.15), J(1), W(0.5), J(1), until(1, onLedge10, 'on ledge', 3), R(4), L(0.15), J(1), R(0.5), W(0.4), J(1), R(1)] },
+
+  // ===== 第3拡張（BRIEF3）：型が合うと壁パネルが壊れる =====
+  // ---- 第11面 かたち（型＝横3） ----
+  { level: 11, name: 'solution: right (bounced as 1x2), back left for b, right as 1x3 -> panel breaks', expect: true,
+    script: [R(3), W(0.3), until(-1, pieces(2), 'get b'), R(4), W(0.5)],
+    check: function (w) { return w.stats.breaks === 1 && w.stats.bounces >= 1 && broken(w, '1'); } },
+  { level: 11, name: 'alt order: left first for b, then right (no bounce needed)', expect: true,
+    script: [L(1.5), R(5), W(0.5)],
+    check: function (w) { return w.stats.breaks === 1 && w.stats.bounces === 0; } },
+  { level: 11, name: 'wrong shape (1x2) only bounces: panel stays, no progress', expect: false,
+    script: [R(6), W(0.5)],
+    check: function (w) { return w.stats.breaks === 0 && w.stats.bounces >= 2 && !broken(w, '1') && w.body.x < 15; } },
+  { level: 11, name: '1x3 then detach one (1x2): bounces again, panel stays', expect: false,
+    script: [until(1, pieces(1), 'get a'), until(-1, pieces(2), 'get b'), D, W(0.2), R(6), W(0.8)],
+    check: function (w) { return w.stats.breaks === 0 && w.stats.bounces >= 1 && !broken(w, '1'); } },
+  { level: 11, name: 'holding into the panel 15s: bounces stay bounded, never fall or lose shape', expect: false,
+    script: [R(15), W(0.8)],
+    check: function (w) {
+      return w.stats.breaks === 0 && w.stats.respawns === 0 && w.stats.detaches === 0 && w.body.pieces.length === 1 &&
+        w.body.grounded && w.stats.bounces >= 10 && w.stats.bounces <= 15 / 0.6 + 2 && w.body.x > 11;
+    } },
+  { level: 11, name: 'jumping into the panel again and again: still nothing breaks', expect: false,
+    script: [R(2.2), J(1), R(0.6), J(1), R(0.6), J(1), R(0.6), J(1), R(0.6), W(0.5)],
+    check: function (w) { return w.stats.breaks === 0 && w.stats.respawns === 0 && w.body.pieces.length === 1 && w.body.grounded; } },
+  { level: 11, name: 'a broken panel stays broken; restarting the level restores it', expect: false,
+    script: [L(1.5), until(1, function (w) { return w.stats.breaks > 0; }, 'break', 6), L(1.5), W(0.5)],
+    check: function (w) {
+      var stays = broken(w, '1') && w.grid[12 * w.W + 15] === 0;
+      w.reset();
+      return stays && !broken(w, '1') && w.grid[12 * w.W + 15] === 2 && w.stats.breaks === 0;
+    } },
+
+  // ---- 第12面 つくる（型＝縦3） ----
+  { level: 12, name: 'solution: walk to blue, tap it, walk right over the 2 blue in the trenches -> 3 tall -> break', expect: true,
+    script: [until(1, canTransferTo('b'), 'adjacent to b', 3), W(0.1),
+      function (w) { var B = w.blocks.filter(function (q) { return q.letter === 'b'; })[0]; return T(B.x + 0.5, B.y + 0.5); },
+      W(0.2), R(5), W(0.5)],
+    check: function (w) { return w.body.color === 'blue' && w.stats.merges === 2 && w.stats.breaks === 1; } },
+  { level: 12, name: 'alt: yellow pushes blue to the panel, transfer, go back for the blues, right', expect: true,
+    script: [R(5), W(0.2), X, until(-1, pieces(2), 'c,d', 8), R(5), W(0.5)],
+    check: function (w) { return w.stats.pushes > 0 && w.stats.breaks === 1; } },
+  { level: 12, name: 'yellow alone (1x1): pushes blue to the panel, climbs it, only bounces', expect: false,
+    script: [R(6), L(0.15), J(1), R(1), W(0.3), R(2), W(0.8)],
+    check: function (w) { return w.stats.breaks === 0 && w.stats.bounces >= 1 && !broken(w, '1'); } },
+  { level: 12, name: 'blue with only one trench block (1x2 tall) only bounces', expect: false,
+    script: [until(1, canTransferTo('b'), 'adjacent to b', 3), X, until(1, pieces(1), 'c', 3), W(0.3), J(1), R(0.5), W(0.6), R(4)],
+    check: function (w) { return w.stats.breaks === 0 && w.stats.bounces >= 1 && w.body.pieces.length === 1; } },
+
+  // ---- 第13面 ふたつ（型＝横2 と 縦3。それぞれのパネルは自分の型でしか壊れない） ----
+  { level: 13, name: 'solution: yellow 1x2 breaks panel 1, push blue to panel 2, tap, collect 2 blue, 3 tall breaks panel 2', expect: true,
+    script: [R(4), until(1, canTransferTo('b'), 'adjacent to b', 6), W(0.2), X, until(-1, pieces(2), 'd,c', 8), R(5), W(0.5)],
+    check: function (w) { return w.stats.breaks === 2 && broken(w, '1') && broken(w, '2') && w.body.color === 'blue'; } },
+  { level: 13, name: 'yellow 1x2 breaks only panel 1; panel 2 bounces it', expect: false,
+    script: [R(10), L(0.15), J(1), R(1), W(0.3), R(2), W(0.8)],
+    check: function (w) { return w.stats.breaks === 1 && broken(w, '1') && !broken(w, '2') && w.stats.bounces >= 1; } },
+  { level: 13, name: 'yellow 1x1 (a detached) only bounces at panel 1', expect: false,
+    script: [until(1, pieces(1), 'get a', 3), D, W(0.2), J(1), R(0.4), W(0.6), R(3)],
+    check: function (w) { return w.stats.breaks === 0 && !broken(w, '1') && w.stats.bounces >= 1; } }
 ];
+function broken(w, id) { return w.panels.some(function (P) { return P.id === id && P.broken; }); }
 
 var failures = 0;
 cases.forEach(function (c) {
@@ -180,11 +239,44 @@ cases.forEach(function (c) {
     }
     return clears;
   }
-  [[7, 0], [8, 0], [9, 0], [9, 1], [10, 0]].forEach(function (q) {
+  [[7, 0], [8, 0], [9, 0], [9, 1], [10, 0], [12, 0], [13, 0]].forEach(function (q) {
     var n = search(q[0], q[1], 200);
     var ok = n === 0;
     if (!ok) failures++;
     console.log((ok ? 'PASS' : 'FAIL') + '  L' + q[0] + '  random play with at most ' + q[1] + ' transfer(s) never clears  (200 runs x 40s, clears=' + n + ')');
+  });
+})();
+
+// ===== 第3拡張：でたらめ操作（乗り移り・はずしも込み）で、型と違う形のままパネルが壊れることは一度もない =====
+(function () {
+  var Engine = require('../js/engine.js');
+  function rng(seed) { var s = seed >>> 0; return function () { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; }
+  [11, 12, 13].forEach(function (level) {
+    var def = LEVELS[level - 1], DT = 1 / 120, breaks = 0, wrong = 0, bounces = 0, clears = 0, bad = [];
+    for (var seed = 1; seed <= 150; seed++) {
+      var r = rng(seed * 15485863 + level), w = new Engine.World(def);
+      var dir = 0, held = false, hold = 0;
+      for (var i = 0; i < 40 / DT; i++) {
+        if (hold <= 0) { var p = r(); dir = p < 0.4 ? -1 : p < 0.85 ? 1 : 0; held = r() < 0.9; hold = 0.1 + r() * 1.5; }
+        hold -= DT;
+        var before = w.panels.filter(function (P) { return !P.broken; }).length;
+        w.step(DT, { dir: dir, held: held, jump: r() < 0.02, detach: r() < 0.004, transfer: r() < 0.01 });
+        var key = Engine.shapeKey(w.bodyRel());
+        w.drainEvents().forEach(function (e) {
+          if (e.type === 'panelBounce') bounces++;
+          if (e.type !== 'panelBreak') return;
+          breaks++;
+          var P = w.panels.filter(function (q) { return q.id === e.id; })[0];
+          if (P.mold.key !== key) { wrong++; bad.push('seed' + seed); }
+        });
+        if (w.panels.filter(function (P) { return !P.broken; }).length > before) { wrong++; bad.push('restored?' + seed); }
+        if (w.state === 'clear') { clears++; break; }
+      }
+    }
+    var ok = wrong === 0 && breaks > 0 && bounces > 0;
+    if (!ok) failures++;
+    console.log((ok ? 'PASS' : 'FAIL') + '  L' + level + '  random play: every panel break had the matching shape  (150 runs x 40s, breaks=' + breaks +
+      ', wrong-shape breaks=' + wrong + ', bounces=' + bounces + ', clears=' + clears + ')' + (bad.length ? ' ' + bad.slice(0, 5).join(',') : ''));
   });
 })();
 

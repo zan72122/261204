@@ -86,6 +86,16 @@
       tone('triangle', base * 2, base * 2, 0.3, 0.14, 0.18);
       if (home) tone('sine', base * 2.5, base * 2.5, 0.45, 0.08, 0.24);
     },
+    // 第3拡張：パネルが割れる（くだける音＋明るい上がり音）／跳ね返る（ぼよん）／型と同じ形になった（そっと）
+    shatter: function () {
+      noise(0.32, 0.16, 5200, 700);
+      noise(0.12, 0.08, 1800, 300, 0.03);
+      tone('triangle', 1250, 520, 0.18, 0.08);
+      tone('sine', 523, 1047, 0.2, 0.12, 0.06);
+      tone('sine', 784, 1568, 0.22, 0.09, 0.12);
+    },
+    boing: function () { tone('sine', 300, 140, 0.16, 0.2); tone('triangle', 520, 380, 0.09, 0.05, 0.02); },
+    ping: function () { tone('sine', 1320, 1320, 0.12, 0.05); tone('sine', 1980, 1980, 0.16, 0.035, 0.07); },
     notransfer: function () { tone('sine', 260, 230, 0.07, 0.08); tone('sine', 230, 260, 0.07, 0.06, 0.07); },
     clear: function () {
       var notes = [523.25, 659.25, 783.99, 1046.5];
