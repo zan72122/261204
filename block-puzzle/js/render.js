@@ -31,7 +31,10 @@
     // 第3拡張：壁パネル（半透明の暗い赤茶）と型（灰色＋斜め縞の縁）
     panel: [112, 34, 38], panelHot: [150, 168, 206], panelLine: [214, 96, 92],
     moldFill: 'rgba(160,172,198,0.13)', moldFit: 'rgba(214,224,244,0.30)',
-    moldStripeA: 'rgba(120,130,152,0.75)', moldStripeB: 'rgba(222,228,240,0.9)'
+    moldStripeA: 'rgba(120,130,152,0.75)', moldStripeB: 'rgba(222,228,240,0.9)',
+    // 第4拡張：シーソー・スイッチ・扉（鋼の色）と、スイッチと扉をつなぐ青緑の目じるし、風の線と葉っぱ
+    steel: '#8190ae', steelHi: '#c9d4ea', steelLo: '#56627e', steelDark: '#283248',
+    sw: [72, 226, 200], wind: [205, 228, 255], leaf: ['#a9e47c', '#7cc85a', '#d7ee8c']
   };
 
   // 色ごとの塗り（拡張：青）。黄色は第1〜6面と同じ色
@@ -402,6 +405,14 @@
     }
 
     this.drawGoal(world, fx, time);
+
+    // 第4拡張：風（いつも見える線と葉っぱ・境目の影）、スイッチの板と影のブロック、扉、シーソー
+    if (world.weightMode) {
+      if (world.winds.length) this.drawWind(world, fx, time);
+      if (world.sw) this.drawSwitch(world, fx, time);
+      if (world.gates.length) this.drawGates(world, fx, time);
+      if (world.seesaw) this.drawSeesaw(world, fx, time);
+    }
 
     // 第3拡張：型（パネルのそば）と壁パネル
     if (world.panels && world.panels.length) {
@@ -897,19 +908,291 @@
     }
   };
 
+  /* ---------- 第4拡張：重さの仕掛け ---------- */
+  function cellBounds(cells) {
+    var b = { minx: Infinity, miny: Infinity, maxx: -Infinity, maxy: -Infinity };
+    for (var i = 0; i < cells.length; i++) {
+      b.minx = Math.min(b.minx, cells[i][0]); b.miny = Math.min(b.miny, cells[i][1]);
+      b.maxx = Math.max(b.maxx, cells[i][0]); b.maxy = Math.max(b.maxy, cells[i][1]);
+    }
+    return b;
+  }
+  // 決まった乱数（毎フレーム同じ値）
+  function hash(i, k) { var v = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453; return v - Math.floor(v); }
+  function swRgba(a) { return 'rgba(' + C.sw.join(',') + ',' + clamp(a, 0, 1).toFixed(3) + ')'; }
+
+  // 影のブロック1つ（点線の枠＋うすい塗り。満ちた分は色がつく）
+  Renderer.prototype.ghostCell = function (cx, cy, lit, rgb, alpha) {
+    var ctx = this.ctx, T = this.T;
+    var x = this.X(cx) + T * 0.1, y = this.Y(cy) + T * 0.1, s = T * 0.8, rad = T * 0.14;
+    ctx.beginPath(); rrect(ctx, x, y, s, s, rad, rad, rad, rad);
+    ctx.fillStyle = lit ? 'rgba(' + rgb + ',' + (0.42 * alpha).toFixed(3) + ')' : 'rgba(210,222,245,' + (0.08 * alpha).toFixed(3) + ')';
+    ctx.fill();
+    ctx.setLineDash([T * 0.12, T * 0.09]);
+    ctx.lineWidth = Math.max(1.5, T * 0.05);
+    ctx.strokeStyle = lit ? 'rgba(' + rgb + ',' + (0.95 * alpha).toFixed(3) + ')' : 'rgba(220,230,250,' + (0.55 * alpha).toFixed(3) + ')';
+    ctx.stroke();
+    ctx.setLineDash([]);
+  };
+
+  // 鋼の板（シーソーの座席・スイッチの板・扉で共通）
+  Renderer.prototype.steelBox = function (x0, y0, w, h, rad) {
+    var ctx = this.ctx, T = this.T;
+    var gr = ctx.createLinearGradient(0, y0, 0, y0 + Math.min(h, T * 2));
+    gr.addColorStop(0, C.steelHi); gr.addColorStop(0.18, C.steel); gr.addColorStop(1, C.steelLo);
+    ctx.beginPath(); rrect(ctx, x0, y0, w, h, rad, rad, rad, rad);
+    ctx.fillStyle = gr; ctx.fill();
+    ctx.lineWidth = Math.max(1.5, T * 0.05); ctx.strokeStyle = C.steelDark; ctx.stroke();
+  };
+
+  // 目じるしの灯り（スイッチの板と扉に同じ数だけ並ぶ。乗っている重さの分だけ光る）
+  Renderer.prototype.lamp = function (x, y, on, pulse) {
+    var ctx = this.ctx, T = this.T, r = T * 0.11;
+    if (on) {
+      ctx.fillStyle = swRgba(0.25 + 0.15 * pulse);
+      ctx.beginPath(); ctx.arc(x, y, r * 2.1, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.fillStyle = on ? 'rgb(' + C.sw.join(',') + ')' : 'rgba(24,34,52,0.9)';
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+    ctx.lineWidth = Math.max(1, T * 0.03); ctx.strokeStyle = on ? 'rgba(230,255,250,0.9)' : 'rgba(150,170,200,0.5)'; ctx.stroke();
+  };
+
+  // 風：吹いている場所は、いつも流れる線と葉っぱで見える。流されない重さの目安は、風下の入口の床の影のブロック
+  Renderer.prototype.windGhostCells = function (world, Z) {
+    var key = world.def.id + ':' + Z.x0 + ',' + Z.y0 + ',' + Z.x1 + ',' + Z.y1;
+    this.windGhosts = this.windGhosts || {};
+    if (this.windGhosts[key] !== undefined) return this.windGhosts[key];
+    var L = root.BP.Engine.parseLevel(world.def), W = L.W, res = null;
+    var free = function (x, y) { return x >= 0 && x < W && y >= 0 && y < L.H && L.grid[y * W + x] === 0; };
+    var floor = function (x, y) { return y + 1 >= L.H || L.grid[(y + 1) * W + x] === 1; };
+    for (var y = Z.y1; y >= Z.y0 && !res; y--) {
+      var run = [];
+      for (var k = 0; k <= Z.x1 - Z.x0; k++) {
+        var x = Z.dir < 0 ? Z.x0 + k : Z.x1 - k;
+        if (free(x, y) && floor(x, y)) { run.push([x, y]); if (run.length >= Z.min) { res = run; break; } }
+        else run = [];
+      }
+    }
+    this.windGhosts[key] = res;
+    return res;
+  };
+
+  Renderer.prototype.drawWind = function (world, fx, time) {
+    var ctx = this.ctx, T = this.T, grid = world.grid, W = world.W;
+    var solidAt = function (x, y) { var c = Math.floor(x), r = Math.floor(y); return c < 0 || c >= W || r < 0 || r >= world.H || grid[r * W + c] !== 0; };
+    var bodyW = world.bodyRel().length;
+    var bpal = palette(world.body.color);
+    for (var zi = 0; zi < world.winds.length; zi++) {
+      var Z = world.winds[zi], zw = Z.x1 - Z.x0 + 1, zh = Z.y1 - Z.y0 + 1, dir = Z.dir;
+      // うすい帯
+      ctx.fillStyle = 'rgba(' + C.wind.join(',') + ',0.05)';
+      for (var cy = Z.y0; cy <= Z.y1; cy++) for (var cx = Z.x0; cx <= Z.x1; cx++) {
+        if (!solidAt(cx + 0.5, cy + 0.5)) ctx.fillRect(this.X(cx), this.Y(cy), T + 0.5, T + 0.5);
+      }
+      // 境目の目安：この重さ（マスの数）なら流されない。いまの体の重さの分だけ色がつく
+      var gh = this.windGhostCells(world, Z);
+      if (gh) {
+        var full = bodyW >= Z.min, pulse = 0.5 + 0.5 * Math.sin(time * 3);
+        for (var gi = 0; gi < gh.length; gi++) this.ghostCell(gh[gi][0], gh[gi][1], gi < bodyW, bpal.rgb, full ? 0.75 + 0.25 * pulse : 0.85);
+      }
+      // 流れる線
+      ctx.lineCap = 'round';
+      ctx.lineWidth = Math.max(1.2, T * 0.045);
+      var n = Math.ceil(zw * zh * 0.45);
+      for (var i = 0; i < n; i++) {
+        var r1 = hash(i, zi + 1), r2 = hash(i, zi + 7), r3 = hash(i, zi + 13);
+        var spd = 2.2 * (0.9 + 0.6 * r3), len = 0.5 + 0.9 * r2, span = zw + len;
+        var ph = (r1 * span + time * spd) % span;
+        var xh = dir > 0 ? Z.x0 + ph : Z.x1 + 1 - ph;
+        var yy = Z.y0 + 0.2 + hash(i, zi + 21) * (zh - 0.4) + Math.sin(time * 2.1 + i * 1.7) * 0.07;
+        var xa = Math.max(Z.x0, Math.min(Z.x1 + 1, xh)), xb = Math.max(Z.x0, Math.min(Z.x1 + 1, xh - dir * len));
+        if (Math.abs(xa - xb) < 0.05 || solidAt((xa + xb) / 2, yy)) continue;
+        var edge = clamp(Math.min(ph, span - ph) / 1.2, 0, 1);
+        ctx.strokeStyle = 'rgba(' + C.wind.join(',') + ',' + (0.3 * edge).toFixed(3) + ')';
+        ctx.beginPath(); ctx.moveTo(this.X(xb), this.Y(yy)); ctx.lineTo(this.X(xa), this.Y(yy)); ctx.stroke();
+      }
+      // 葉っぱ（くるくる回りながら流れる）
+      var nl = Math.max(2, Math.round(zw * zh / 12));
+      for (var j = 0; j < nl; j++) {
+        var q1 = hash(j, zi + 31), q2 = hash(j, zi + 37);
+        var lspan = zw + 1, lph = (q1 * lspan + time * 2.2 * (0.8 + 0.3 * q2)) % lspan;
+        var lx = dir > 0 ? Z.x0 - 0.5 + lph : Z.x1 + 1.5 - lph;
+        var ly = Z.y0 + 0.3 + q2 * (zh - 0.6) + Math.sin(time * 3.1 + j * 2.3) * 0.22;
+        if (solidAt(lx, ly)) continue;
+        var la = clamp(Math.min(lph, lspan - lph) / 0.8, 0, 1);
+        ctx.save();
+        ctx.globalAlpha = 0.85 * la;
+        ctx.translate(this.X(lx), this.Y(ly));
+        ctx.rotate(time * (3 + q2 * 3) * dir + j);
+        ctx.fillStyle = C.leaf[j % C.leaf.length];
+        ctx.beginPath(); ctx.ellipse(0, 0, T * 0.17, T * 0.08, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = 'rgba(40,90,30,0.6)'; ctx.lineWidth = Math.max(1, T * 0.02);
+        ctx.beginPath(); ctx.moveTo(-T * 0.15, 0); ctx.lineTo(T * 0.15, 0); ctx.stroke();
+        ctx.restore();
+      }
+    }
+    ctx.globalAlpha = 1;
+  };
+
+  // 重さスイッチ：板は乗っている重さの分だけ沈む。上には必要な重さの分の影のブロック。灯りは扉にも同じ数
+  Renderer.prototype.drawSwitch = function (world, fx, time) {
+    var ctx = this.ctx, T = this.T, S = world.sw;
+    var b = cellBounds(S.plate.cells), off = S.plate.off, wd = b.maxx - b.minx + 1;
+    var lit = Math.min(S.weight, S.need), pulse = 0.5 + 0.5 * Math.sin(time * 4);
+    // 影のブロック（板の上。満ちたら消えていく）
+    var ga = S.active ? 0.25 : 0.9;
+    var gx0 = b.minx + Math.max(0, Math.floor((wd - S.need) / 2));
+    for (var i = 0; i < S.need; i++) {
+      var col = i % wd, row = Math.floor(i / wd);
+      this.ghostCell(gx0 + col, b.miny - 1 - row + off, i < lit, C.sw.join(','), ga);
+    }
+    // 板のくぼみ
+    var x0 = this.X(b.minx), y0 = this.Y(b.miny), w = wd * T;
+    ctx.fillStyle = 'rgba(6,10,18,0.6)';
+    ctx.fillRect(x0, y0, w, T);
+    // 板（沈んだ分だけ下にずれる。下の床に入る分は見えない）
+    ctx.save();
+    ctx.beginPath(); ctx.rect(x0 - 2, y0 - 2, w + 4, T + 2); ctx.clip();
+    var sy = this.Y(b.miny + off);
+    this.steelBox(x0 + T * 0.04, sy + T * 0.02, w - T * 0.08, T * 1.2, T * 0.12);
+    // 上の縁（入ると青緑に光る）
+    ctx.fillStyle = S.active ? swRgba(0.75 + 0.25 * pulse) : swRgba(0.18 + 0.3 * lit / S.need);
+    ctx.fillRect(x0 + T * 0.14, sy + T * 0.06, w - T * 0.28, T * 0.08);
+    // 灯り
+    for (var k = 0; k < S.need; k++) {
+      var lx = x0 + w * (k + 1) / (S.need + 1);
+      this.lamp(lx, sy + T * 0.48, k < lit, pulse);
+    }
+    ctx.restore();
+  };
+
+  // 扉：スイッチが入っている間、上へすべって開く。灯りはスイッチの板と同じ数・同じ光り方
+  Renderer.prototype.drawGates = function (world, fx, time) {
+    var ctx = this.ctx, T = this.T;
+    var k = clamp(fx.gateK || 0, 0, 1), S = world.sw;
+    var lit = S ? Math.min(S.weight, S.need) : 0, need = S ? S.need : 0, pulse = 0.5 + 0.5 * Math.sin(time * 4);
+    for (var gi = 0; gi < world.gates.length; gi++) {
+      var G = world.gates[gi];
+      // 縦の列ごとに1枚の扉
+      var cols = {};
+      G.cells.forEach(function (c) { (cols[c[0]] = cols[c[0]] || []).push(c[1]); });
+      for (var cx in cols) {
+        var ys = cols[cx].sort(function (p, q) { return p - q; });
+        var runs = [[ys[0], ys[0]]];
+        for (var yi = 1; yi < ys.length; yi++) {
+          if (ys[yi] === runs[runs.length - 1][1] + 1) runs[runs.length - 1][1] = ys[yi]; else runs.push([ys[yi], ys[yi]]);
+        }
+        var x = +cx;
+        for (var ri = 0; ri < runs.length; ri++) {
+          var y0 = runs[ri][0], H = runs[ri][1] - y0 + 1;
+          var X0 = this.X(x), Y0 = this.Y(y0);
+          // 両わきのレール（開いていても、扉の場所がわかる）
+          ctx.fillStyle = 'rgba(20,28,44,0.55)';
+          ctx.fillRect(X0 + T * 0.08, Y0, T * 0.07, H * T);
+          ctx.fillRect(X0 + T * 0.85, Y0, T * 0.07, H * T);
+          ctx.save();
+          ctx.beginPath(); ctx.rect(X0, Y0, T, H * T); ctx.clip();
+          var top = Y0 - k * H * T;
+          this.steelBox(X0 + T * 0.16, top, T * 0.68, H * T, T * 0.1);
+          ctx.strokeStyle = 'rgba(30,40,60,0.45)'; ctx.lineWidth = Math.max(1, T * 0.03);
+          ctx.beginPath();
+          for (var gy = 1; gy < H; gy++) { ctx.moveTo(X0 + T * 0.22, top + gy * T); ctx.lineTo(X0 + T * 0.78, top + gy * T); }
+          ctx.stroke();
+          // 灯り（たてに並ぶ）
+          for (var li = 0; li < need; li++) this.lamp(X0 + T * 0.5, top + H * T * (li + 1) / (need + 1), li < lit, pulse);
+          ctx.restore();
+        }
+      }
+    }
+  };
+
+  // シーソー：支点の上の丸い軸と、それを通る棒。座席は厚い鋼の板。重い側が下がる
+  Renderer.prototype.drawSeesaw = function (world, fx, time) {
+    var ctx = this.ctx, T = this.T, Q = world.seesaw, pv = Q.pivot;
+    var bl = cellBounds(Q.left.cells), br = cellBounds(Q.right.cells);
+    var px = this.X(pv.x), py = this.Y(pv.y);
+    // 支点（三角の台）
+    ctx.fillStyle = C.steelDark;
+    ctx.fillRect(px + T * 0.04, py + T * 0.04, T * 0.92, T * 0.96);
+    ctx.fillStyle = C.steelLo;
+    ctx.beginPath(); ctx.moveTo(px + T * 0.5, py + T * 0.32); ctx.lineTo(px + T * 0.9, py + T); ctx.lineTo(px + T * 0.1, py + T); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = C.steel;
+    ctx.fillRect(px + T * 0.04, py + T * 0.04, T * 0.92, T * 0.1);
+    // 棒（左右の座席の中心を結ぶ。軸を通る）
+    var lcx = (bl.minx + bl.maxx + 1) / 2, rcx = (br.minx + br.maxx + 1) / 2, ym = pv.y + 0.5;
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = C.steelDark; ctx.lineWidth = T * 0.3;
+    ctx.beginPath(); ctx.moveTo(this.X(lcx), this.Y(ym + Q.left.off)); ctx.lineTo(this.X(rcx), this.Y(ym + Q.right.off)); ctx.stroke();
+    ctx.strokeStyle = C.steelHi; ctx.lineWidth = T * 0.12;
+    ctx.beginPath(); ctx.moveTo(this.X(lcx), this.Y(ym + Q.left.off)); ctx.lineTo(this.X(rcx), this.Y(ym + Q.right.off)); ctx.stroke();
+    // 座席
+    var seats = [[bl, Q.left.off], [br, Q.right.off]];
+    for (var i = 0; i < 2; i++) {
+      var sb = seats[i][0], o = seats[i][1];
+      var x0 = this.X(sb.minx) + T * 0.03, y0 = this.Y(sb.miny + o) + T * 0.02;
+      var w = (sb.maxx - sb.minx + 1) * T - T * 0.06, h = (sb.maxy - sb.miny + 1) * T - T * 0.04;
+      this.steelBox(x0, y0, w, h, T * 0.14);
+      // 上面の明るい縁と、板の継ぎ目
+      ctx.fillStyle = 'rgba(240,246,255,0.55)';
+      ctx.fillRect(x0 + T * 0.14, y0 + T * 0.05, w - T * 0.28, T * 0.07);
+      ctx.strokeStyle = 'rgba(40,50,72,0.35)'; ctx.lineWidth = Math.max(1, T * 0.025);
+      ctx.beginPath();
+      for (var cx = sb.minx + 1; cx <= sb.maxx; cx++) { ctx.moveTo(this.X(cx), y0 + T * 0.2); ctx.lineTo(this.X(cx), y0 + h - T * 0.12); }
+      ctx.stroke();
+      // ねじ
+      ctx.fillStyle = C.steelDark;
+      var bys = [y0 + T * 0.35, y0 + h - T * 0.3];
+      for (var bi = 0; bi < bys.length; bi++) {
+        ctx.beginPath(); ctx.arc(x0 + T * 0.25, bys[bi], T * 0.06, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(x0 + w - T * 0.25, bys[bi], T * 0.06, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    // 軸
+    var hx = px + T * 0.5, hy = py + T * 0.5;
+    ctx.fillStyle = C.steelDark; ctx.beginPath(); ctx.arc(hx, hy, T * 0.3, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = C.steelHi; ctx.beginPath(); ctx.arc(hx, hy, T * 0.21, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = C.steelLo; ctx.beginPath(); ctx.arc(hx, hy, T * 0.08, 0, Math.PI * 2); ctx.fill();
+  };
+
   Renderer.prototype.thumb = function (def, cw) {
     var key = def.id + ':' + cw;
     if (this.thumbs[key]) return this.thumbs[key];
     var L = root.BP.Engine.parseLevel(def);
-    var tt = cw / L.W;
+    // カードは 22×16 の形。横に長い面（第18面は 24×16）は、はみ出さないよう縮めて真ん中に置く
+    var chh = cw * 16 / 22;
+    var tt = Math.min(cw / L.W, chh / L.H);
     var dpr = this.dpr;
-    var cv = makeCanvas(L.W * tt * dpr, L.H * tt * dpr);
+    var cv = makeCanvas(cw * dpr, chh * dpr);
     var g = cv.getContext('2d');
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.fillStyle = C.tileB; g.fillRect(0, 0, cw, chh);
+    g.translate((cw - L.W * tt) / 2, (chh - L.H * tt) / 2);
     g.fillStyle = C.cavity; g.fillRect(0, 0, L.W * tt, L.H * tt);
     for (var r = 0; r < L.H; r++) for (var c = 0; c < L.W; c++) {
       if (L.grid[r * L.W + c] === 1) { g.fillStyle = C.tileB; g.fillRect(c * tt, r * tt, tt + 0.5, tt + 0.5); }
     }
+    // 第4拡張：風（うすい帯と線）、シーソーの座席と支点、スイッチの板、扉
+    (def.wind || []).forEach(function (z) {
+      g.fillStyle = 'rgba(' + C.wind.join(',') + ',0.16)';
+      g.fillRect(z.x0 * tt, z.y0 * tt, (z.x1 - z.x0 + 1) * tt, (z.y1 - z.y0 + 1) * tt);
+      g.strokeStyle = 'rgba(' + C.wind.join(',') + ',0.7)'; g.lineWidth = Math.max(1, tt * 0.12);
+      g.beginPath();
+      for (var zy = z.y0; zy <= z.y1; zy++) {
+        var off = (zy % 2) * 0.35 * (z.x1 - z.x0 + 1);
+        g.moveTo((z.x0 + 0.3 + off * 0.5) * tt, (zy + 0.5) * tt); g.lineTo((z.x0 + 0.3 + off * 0.5 + 1.6) * tt, (zy + 0.5) * tt);
+      }
+      g.stroke();
+    });
+    g.fillStyle = C.steel;
+    if (L.seesaw) L.seesaw.left.concat(L.seesaw.right).forEach(function (q) { g.fillRect(q[0] * tt, q[1] * tt, tt + 0.5, tt + 0.5); });
+    if (L.plate) L.plate.forEach(function (q) { g.fillRect(q[0] * tt, (q[1] + 0.2) * tt, tt + 0.5, tt * 0.8); });
+    if (L.seesaw) {
+      g.fillStyle = C.steelHi;
+      g.beginPath(); g.arc((L.seesaw.pivot.x + 0.5) * tt, (L.seesaw.pivot.y + 0.5) * tt, tt * 0.42, 0, Math.PI * 2); g.fill();
+    }
+    g.fillStyle = 'rgb(' + C.sw.join(',') + ')';
+    (L.gates || []).forEach(function (q) { g.fillRect((q[0] + 0.2) * tt, q[1] * tt, tt * 0.6, tt + 0.5); });
+    if (L.plate) L.plate.forEach(function (q) { g.fillRect(q[0] * tt, (q[1] + 0.2) * tt, tt + 0.5, tt * 0.18); });
     // 第3拡張：型（うすい灰色）と壁パネル（赤茶）
     (L.panels || []).forEach(function (P) {
       g.fillStyle = 'rgba(200,210,230,0.35)';
@@ -933,7 +1216,7 @@
   Renderer.prototype.menuLayout = function (n) {
     var cols = n <= 6 ? 3 : 5, rows = Math.ceil(n / cols);
     // 3段のときは、点（面の番号）の段がふえるので間を広く。横にも縦にも収まる大きさにする
-    var gk = rows >= 3 ? 0.3 : 0.17;
+    var gk = rows >= 3 ? 0.24 : 0.17;
     var cw = Math.min(this.w * (cols === 3 ? 0.26 : 0.165), (this.h * 0.74 / rows) * (22 / 16) - 20,
       this.w * 0.92 / (cols + (cols - 1) * gk), (this.h * 0.8 - 30) / (rows * 16 / 22 + (rows - 1) * gk + 0.3));
     var ch = cw * 16 / 22;
@@ -976,12 +1259,13 @@
       ctx.strokeStyle = cleared ? '#62e02a' : current ? '#ffd23a' : 'rgba(150,176,214,0.65)';
       ctx.beginPath(); rrect(ctx, 0, 0, cd.w, cd.h, rad, rad, rad, rad); ctx.stroke();
       // 面の番号は文字でなく「点の数」で表す（カードの下）
-      // 5つずつの段にして数えやすくする（6〜10面は2段）
-      var dots = i + 1, dr = Math.min(cd.w * 0.03, 9), dg = dr * 2.9;
+      // 5つずつのまとまりにして数えやすくする。1段に10まで（5つと5つの間を少しあける）。11面からは2段
+      var dots = i + 1, dr = Math.min(cd.w * 0.03, 9), dg = dr * 2.9, gg = dg * 0.7;
       for (var k = 0; k < dots; k++) {
-        var row = Math.floor(k / 5), inRow = Math.min(5, dots - row * 5), kk = k - row * 5;
+        var row = Math.floor(k / 10), inRow = Math.min(10, dots - row * 10), kk = k - row * 10;
+        var rowW = (inRow - 1) * dg + (inRow > 5 ? gg : 0), xk = kk * dg + (kk >= 5 ? gg : 0);
         ctx.fillStyle = current ? '#ffd23a' : '#ffffff';
-        ctx.beginPath(); ctx.arc(cd.w / 2 + (kk - (inRow - 1) / 2) * dg, cd.h + dr * 2.1 + row * dg, dr, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(cd.w / 2 - rowW / 2 + xk, cd.h + dr * 2.1 + row * dg, dr, 0, Math.PI * 2); ctx.fill();
       }
       if (cleared) {
         var cr = cd.w * 0.11;

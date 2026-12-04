@@ -529,10 +529,11 @@
     if (b.knock) this.stepKnock(dt);
     else this.moveBodyX(b.vx * dt + wdx, dir);
     this._bonked = false;
+    // 着地の強さは、床に当たって速さが0になる前の落ちる速さで測る（音・つぶれ・揺れに使う）
+    var impact = b.vy;
     this.moveBodyY(b.vy * dt);
 
     var was = b.grounded;
-    var impact = b.vy;
     this.updateGrounded();
     if (b.grounded) {
       b.coyote = CFG.COYOTE;
@@ -1149,7 +1150,7 @@
       var a = this.sweep(cells, 1, dy, rects);
       B.y += a;
       if (Math.abs(a) < Math.abs(dy) - E) {
-        if (dy > 0 && B.vy > 2.5) this.emit('blockLand', { x: B.x, y: B.y, v: B.vy, id: B.id });
+        if (dy > 0 && B.vy > 2.5) this.emit('blockLand', { x: B.x, y: B.y, v: B.vy, id: B.id, n: B.cells.length });
         B.vy = 0;
       }
       if (B.y > this.H + 2) this.respawnBlock(B);

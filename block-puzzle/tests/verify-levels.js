@@ -388,5 +388,20 @@ cases.forEach(function (c) {
   });
 })();
 
+// 第4拡張：着地のイベントは、落ちてきた速さ（床で0になる前）と重さ（マス数）を伝える（重いほど低い音・大きな揺れ）
+(function () {
+  var Engine = require('../js/engine.js');
+  [[0, 3], [14, 3], [15, 1]].forEach(function (q) {
+    var w = new Engine.World(LEVELS[q[0]]), lands = [];
+    for (var i = 0; i < 600; i++) {
+      w.step(1 / 120, { dir: 0, held: false, jump: i === 240 });
+      w.drainEvents().forEach(function (e) { if (e.type === 'land' && w.time > 1.5) lands.push(e); });
+    }
+    var ok = lands.length === 1 && lands[0].v > 5 && lands[0].n === q[1];
+    if (!ok) failures++;
+    console.log((ok ? 'PASS' : 'FAIL') + '  L' + (q[0] + 1) + '  a jump lands with its falling speed and weight  (v=' + (lands[0] ? lands[0].v.toFixed(2) : '-') + ', n=' + (lands[0] ? lands[0].n : '-') + ')');
+  });
+})();
+
 console.log(failures === 0 ? '\nALL OK' : '\n' + failures + ' FAILED');
 process.exit(failures === 0 ? 0 : 1);

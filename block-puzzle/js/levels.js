@@ -433,7 +433,12 @@
         '####......############',
         '######################'
       ],
-      hints: []
+      hints: [
+        { gesture: 'drag-right', when: 'start' },
+        { gesture: 'flick', when: 'zone', zone: [4, 8, 10, 12], tilted: true },
+        { gesture: 'drag-right', when: 'zone', zone: [11, 6, 15, 9], tilted: true },
+        { gesture: 'flick', when: 'zone', zone: [16, 6, 16, 9], tilted: true }
+      ]
     },
     {
       // 第15面：おもり（重さスイッチ）。スイッチの板は重さ2で底まで沈み、扉が開く（そばの薄い影2つが目安）。
@@ -459,7 +464,11 @@
         '######################',
         '######################'
       ],
-      hints: []
+      hints: [
+        { gesture: 'drag-right', when: 'start' },
+        { gesture: 'doubletap', when: 'zone', zone: [8, 9, 10, 12], pieces: 1, switchOn: true },
+        { gesture: 'drag-right', when: 'zone', zone: [6, 9, 13, 12], pieces: 0, switchOn: true }
+      ]
     },
     {
       // 第16面：かぜ。風は左へ吹いていて、重さ3より軽いものは流される（そばの薄い影3つが目安）。
@@ -485,7 +494,10 @@
         '######################',
         '######################'
       ],
-      hints: []
+      hints: [
+        { gesture: 'drag-right', when: 'start' },
+        { gesture: 'drag-right', when: 'zone', zone: [1, 9, 17, 12], pieces: 2 }
+      ]
     },
     {
       // 第17面：のこす（応用：重さスイッチ＋乗り移り＋型）。板は重さ3。黄色3つで板に乗ると扉が開く（青が段差で
@@ -514,7 +526,12 @@
         '######################',
         '######################'
       ],
-      hints: []
+      hints: [
+        { gesture: 'drag-right', when: 'start' },
+        { gesture: 'tap', when: 'transfer', target: 'c', color: 'yellow', switchOn: true },
+        { gesture: 'flick', when: 'zone', zone: [8, 9, 8, 12], color: 'blue' },
+        { gesture: 'drag-right', when: 'zone', zone: [10, 8, 18, 12], color: 'blue' }
+      ]
     },
     {
       // 第18面：ぜんぶ（総合：風・重さスイッチ・シーソー）。風は重さ3より軽いものを流す（どちらの風も同じ強さ）。
@@ -550,7 +567,13 @@
         '########################',
         '########################'
       ],
-      hints: []
+      hints: [
+        { gesture: 'drag-left', when: 'start' },
+        { gesture: 'drag-right', when: 'zone', zone: [1, 7, 6, 9], pieces: 1 },
+        { gesture: 'doubletap', when: 'zone', zone: [7, 7, 8, 9], pieces: 1, switchOn: true },
+        { gesture: 'drag-right', when: 'zone', zone: [5, 7, 16, 9], pieces: 0, switchOn: true },
+        { gesture: 'flick', when: 'zone', zone: [21, 5, 22, 9], tilted: true }
+      ]
     }
   ];
 
