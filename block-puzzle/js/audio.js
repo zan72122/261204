@@ -77,6 +77,16 @@
     detach: function () { tone('sine', 620, 240, 0.14, 0.25); noise(0.08, 0.05, 2000, 600); },
     nodetach: function () { tone('sine', 200, 180, 0.08, 0.1); },
     armed: function () { tone('sine', 1400, 1400, 0.05, 0.03); },
+    // 乗り移り：ふわっと上がる音（色ごとに少し高さを変える）。黄色に戻るときは温かい和音
+    transfer: function (color, home) {
+      var base = color === 'blue' ? 587.33 : 523.25;
+      noise(0.22, 0.05, 900, 4200);
+      tone('sine', base * 0.5, base * 1.5, 0.2, 0.16);
+      tone('triangle', base * 1.5, base * 1.5, 0.22, 0.18, 0.12);
+      tone('triangle', base * 2, base * 2, 0.3, 0.14, 0.18);
+      if (home) tone('sine', base * 2.5, base * 2.5, 0.45, 0.08, 0.24);
+    },
+    notransfer: function () { tone('sine', 260, 230, 0.07, 0.08); tone('sine', 230, 260, 0.07, 0.06, 0.07); },
     clear: function () {
       var notes = [523.25, 659.25, 783.99, 1046.5];
       for (var i = 0; i < notes.length; i++) tone('triangle', notes[i], notes[i], 0.32, 0.25, i * 0.09);

@@ -4,6 +4,10 @@
  *   第3面：本物のタッチで ドラッグ／上フリック／ダブルタップ を使ってクリア
  *   面えらび・最初からボタン
  *   第2・4・5・6面：キーボード（PC補助操作）でクリア
+ *   拡張：第7面 本物のタッチで「タップで乗り移り」→ドラッグ＋上フリックでクリア
+ *         はなれたブロックのタップは何も起きない（揺れるだけ）／乗り移れるブロックのダブルタップは1回だけ乗り移る
+ *         第9面 タップで乗り移り→押して出す→タップで黄色に戻る→足場にしてクリア
+ *         第8・10面 キーボード（E キーで乗り移り）でクリア
  * 実行: node block-puzzle/tests/browser.js   （playwright が require できる環境で）
  */
 'use strict';
@@ -21,7 +25,13 @@ const URL = 'file://' + path.resolve(__dirname, '../index.html');
   const cdp = await ctx.newCDPSession(page);
   const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 1 }] });
   const wait = ms => page.waitForTimeout(ms);
-  const st = () => page.evaluate(() => { const g = BP.game, w = g.world; return { lvl: g.levelIndex + 1, state: w.state, x: +w.body.x.toFixed(2), y: +w.body.y.toFixed(2), n: w.body.pieces.length }; });
+  const st = () => page.evaluate(() => { const g = BP.game, w = g.world; return { lvl: g.levelIndex + 1, state: w.state, x: +w.body.x.toFixed(2), y: +w.body.y.toFixed(2), n: w.body.pieces.length,
+    color: w.body.color, transfers: w.stats.transfers, tgt: w.transferTargets().map(b => b.letter).join(''), wiggle: Object.keys(g.fx.wiggle).length }; });
+  // ブロックの画面上の位置（タップ用）
+  const blockPx = l => page.evaluate(l => { const g = BP.game, w = g.world, r = g.renderer; const B = w.blocks.find(b => b.letter === l); const c = w.blockAbs(B);
+    return { x: r.X(c.reduce((a, q) => a + q[0] + 0.5, 0) / c.length), y: r.Y(c.reduce((a, q) => a + q[1] + 0.5, 0) / c.length) }; }, l);
+  const tapAt = async (x, y) => { await touch('touchStart', x, y); await wait(60); await touch('touchEnd'); };
+  const tapBlock = async l => { const p = await blockPx(l); await tapAt(p.x, p.y); };
   async function until(fn, max = 10000) { const t0 = Date.now(); while (Date.now() - t0 < max) { const s = await st(); if (fn(s)) return s; await wait(15); } throw new Error('timeout ' + JSON.stringify(await st())); }
   let fails = 0;
   const report = (name, ok) => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name); };
@@ -91,6 +101,67 @@ const URL = 'file://' + path.resolve(__dirname, '../index.html');
     try { await plays[lvl](); ok = !!await until(s => s.state === 'clear' || s.lvl !== lvl, 8000); } catch (e) { ok = false; }
     await hold(null);
     report('L' + lvl + ' keyboard -> clear', ok);
+  }
+
+  // ===== 拡張（BRIEF2）の新面 =====
+  // ---- 第7面：はなれたブロックをタップしても何も起きない → となりでタップして乗り移り → ドラッグと上フリックでクリア ----
+  await open(7); held = null;
+  await wait(1200);
+  await tapBlock('b'); await wait(250);
+  const far = await st();
+  report('L7 tap on a far block: no transfer, only a small wiggle', far.color === 'yellow' && far.transfers === 0 && far.wiggle > 0);
+  await wait(400);
+  cx = 600; cy = 700; await touch('touchStart', cx, cy); await moveTo(680, 700);
+  await until(s => s.tgt.includes('b')).catch(() => null);
+  await touch('touchEnd'); await wait(500);
+  await tapBlock('b'); await wait(500);
+  const t7 = await st();
+  report('L7 real touch tap on the adjacent blue -> becomes blue', t7.color === 'blue' && t7.transfers === 1);
+  cx = 600; cy = 700; await touch('touchStart', cx, cy); await moveTo(680, 700);
+  await until(s => s.x > 13.9).catch(() => null);
+  await moveTo(cx, cy - 100, 4, 12); // 上フリック
+  report('L7 drag + flick as blue -> clear', !!await until(s => s.state === 'clear' || s.lvl === 8, 6000).catch(() => null));
+  await touch('touchEnd');
+
+  // ---- 第7面：乗り移れるブロックをダブルタップしても、行ったり来たりしない ----
+  await open(7); held = null;
+  await wait(1200);
+  await holdUntil('ArrowRight', s => s.tgt.includes('b')); await W(300);
+  { const p = await blockPx('b'); await tapAt(p.x, p.y); await wait(110); await tapAt(p.x, p.y); }
+  await wait(400);
+  const dbl = await st();
+  report('L7 double-tap on a transferable block transfers once (no ping-pong)', dbl.color === 'blue' && dbl.transfers === 1);
+
+  // ---- 第9面：タップで乗り移り→押して出す→タップで黄色に戻る→足場にしてクリア ----
+  await open(9); held = null;
+  await wait(1200);
+  await holdUntil('ArrowRight', s => s.tgt.includes('b')); await W(300);
+  await tapBlock('b'); await wait(500);
+  const n9a = await st();
+  await L(520); await W(400);
+  await tapBlock('P'); await wait(500);
+  const n9b = await st();
+  report('L9 tap blue, push out, tap yellow back', n9a.color === 'blue' && n9b.color === 'yellow' && n9b.transfers === 2);
+  let ok9 = false;
+  try { await J(); await R(400); await W(500); await J(); await R(2500); ok9 = !!await until(s => s.state === 'clear' || s.lvl !== 9, 6000); } catch (e) { ok9 = false; }
+  await hold(null);
+  report('L9 climb the pushed-out blue -> clear', ok9);
+
+  // ---- 第8・10面：キーボード（E キーで乗り移り） ----
+  const E = () => kb.press('KeyE');
+  const plays2 = {
+    8: async () => { await holdUntil('ArrowRight', s => s.tgt.includes('b')); await W(150); await E(); await wait(200); await holdUntil('ArrowRight', s => s.n >= 3 && s.x > 18.9); await J(); await R(1500); },
+    10: async () => { await R(2600); await L(150); await W(0); await J(); await wait(450); await J(); await R(400);
+      await holdUntil('ArrowRight', s => s.tgt.includes('b')); await W(150); await E(); await wait(200);
+      await holdUntil('ArrowLeft', s => s.n >= 2); await holdUntil('ArrowRight', s => s.x > 18.9); await J(); await R(1500); }
+  };
+  for (const lvl of [8, 10]) {
+    await open(lvl); held = null;
+    await wait(1200);
+    let ok = false;
+    try { await plays2[lvl](); ok = !!await until(s => s.state === 'clear' || s.lvl !== lvl, 8000); } catch (e) { ok = false; console.log('   ', e.message); }
+    await hold(null);
+    report('L' + lvl + ' keyboard (E = transfer) -> clear', ok);
   }
 
   report('no console errors', errs.length === 0);

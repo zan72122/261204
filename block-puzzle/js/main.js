@@ -38,6 +38,9 @@
       hint: null,
       dim: 0, warm: 0,
       edge: { a: 0, rgb: '255,214,64', hold: false },
+      wiggle: {},          // 乗り移れないブロックをタップしたときの小さな揺れ
+      eyeMove: null,       // 乗り移りで目が飛んでいくアニメ
+      eyePrev: null,       // 直前の目の位置（マス単位）
       hitstop: 0,
       shake: 0
     };
@@ -58,7 +61,7 @@
     this.fx = makeFx();
     this.time = 0;
     this.acc = 0;
-    this.pending = { jump: false, detach: false, skip: false, flickDir: 0 };
+    this.pending = { jump: false, detach: false, skip: false, flickDir: 0, tap: null, transfer: false };
     this.transition = null;
     this.celebrate = 0;
     this.input = new BP.Input(canvas, {
@@ -67,6 +70,7 @@
       onUIPress: function (id, on) { self.ui.pressed = on ? id : (self.ui.pressed === id ? null : self.ui.pressed); },
       onUI: function (id) { self.onUI(id); },
       onPointer: function (kind, x, y) { return self.onPointer(kind, x, y); },
+      onTap: function (x, y) { return self.onTap(x, y); },
       onGesture: function (g) { self.onGesture(g); }
     });
     this.loadLevel(start, true);
@@ -107,6 +111,7 @@
     fx.blockFlash = {}; fx.bodyFlash = 0; fx.dim = 0; fx.warm = 0;
     fx.edge.a = 0; fx.edge.hold = false; fx.hitstop = 0;
     fx.squashX = fx.squashY = 1; fx.sqVX = fx.sqVY = 0;
+    fx.wiggle = {}; fx.eyeMove = null; fx.eyePrev = null;
     fx.eyes.mood = 'normal'; fx.eyes.moodT = 0;
     fx.hint = null;
     this.hintState = (this.def.hints || []).map(function () { return { t: 0, done: false, seen: 0, wasTrue: false }; });
@@ -115,7 +120,7 @@
     this.lastJump = 0;
     this.lastAction = 0;
     this.ui.rewindPulse = 0;
-    this.pending = { jump: false, detach: false, skip: false, flickDir: 0 };
+    this.pending = { jump: false, detach: false, skip: false, flickDir: 0, tap: null, transfer: false };
     this.acc = 0;
   };
 
@@ -186,6 +191,16 @@
     return true;
   };
 
+  // 画面のタップ（px）→ マス単位。となりの違う色のブロックなら乗り移りを予約して true を返す
+  Game.prototype.onTap = function (px, py) {
+    if (this.ui.menuTarget || this.transition || this.celebrate > 0) return false;
+    var w = this.world, r = this.renderer;
+    if (w.state !== 'play' || !r.T) return false;
+    var tx = (px - r.ox) / r.T, ty = (py - r.oy) / r.T;
+    this.pending.tap = { x: tx, y: ty }; // 乗り移れないブロックなら、エンジンが「揺れ」で知らせる
+    return !!w.tapTarget(tx, ty);
+  };
+
   Game.prototype.onGesture = function (g) {
     this.gestureUsed[g] = (this.gestureUsed[g] || 0) + 1;
     this.lastAction = this.world ? this.world.time : 0;
@@ -217,10 +232,28 @@
     return false;
   };
 
+  Game.prototype.blockByLetter = function (letter) {
+    var bs = this.world.blocks;
+    for (var i = 0; i < bs.length; i++) if (bs[i].letter === letter) return bs[i];
+    return null;
+  };
+
   Game.prototype.hintCond = function (h) {
     var w = this.world, n = w.body.pieces.length;
     if (h.pieces !== undefined) {
       if (h.pieces === 0 ? n !== 0 : n < h.pieces) return false;
+    }
+    // 拡張：体の色・体の位置・ブロックの位置でしぼる
+    if (h.color && w.body.color !== h.color) return false;
+    if (h.minX !== undefined && w.body.x < h.minX) return false;
+    if (h.when !== 'pieces' && h.maxX !== undefined && w.body.x > h.maxX) return false;
+    if (h.block) {
+      var hb = this.blockByLetter(h.block[0]);
+      if (!hb || hb.x < h.block[1] || hb.y < h.block[2] || hb.x > h.block[3] || hb.y > h.block[4]) return false;
+    }
+    if (h.when === 'transfer') {
+      // となりに乗り移れるブロックがあるとき（タップする指を、そのブロックの上に出す）
+      return w.canTransferTo(this.blockByLetter(h.target));
     }
     if (h.when === 'start') {
       return !this.gestureUsed[h.gesture];
@@ -255,14 +288,14 @@
         if (st.done) continue;
         st.t += dt;
         // 一度できた操作は、出すまでの待ち時間を長くする
-        var delay = (hints[i].when === 'start' ? 0.9 : 1.4) + 2.5 * Math.min(st.seen, 2);
+        var delay = (hints[i].when === 'start' ? 0.9 : hints[i].when === 'transfer' ? 1.0 : 1.4) + 2.5 * Math.min(st.seen, 2);
         if (hints[i].when === 'stuck') delay = 0;
         if (st.t >= delay) want = i;
       }
     }
     var h = fx.hint;
     if (want >= 0 && (!h || h.idx !== want)) {
-      if (!h || h.alpha < 0.05) fx.hint = h = { idx: want, gesture: hints[want].gesture, alpha: 0, target: 1 };
+      if (!h || h.alpha < 0.05) fx.hint = h = { idx: want, gesture: hints[want].gesture, tapOn: hints[want].target || null, alpha: 0, target: 1 };
       else h.target = 0;
     } else if (h && want < 0) h.target = 0;
     else if (h && want === h.idx) h.target = 1;
@@ -324,14 +357,16 @@
         case 'merge':
           Sfx.merge(e.size);
           fx.bodyFlash = 1;
-          fx.edge.a = 1; fx.edge.rgb = '255,212,58'; fx.edge.hold = false;
+          var mp = BP.palette(w.body.color);
+          fx.edge.a = 1; fx.edge.rgb = mp.rgb; fx.edge.hold = false;
           fx.dim = 1;
           fx.hitstop = 0.08;
           fx.sqVX += 4; fx.sqVY += 4;
           fx.eyes.mood = 'surprised'; fx.eyes.moodT = 0.25;
           this.lastProgress = w.time;
           this.burst(e.x, e.y, 18, {
-            speed: [2, 6], life: [0.35, 0.7], size: [0.1, 0.2], colors: ['#fff6c8', '#ffd54a', '#ffffff'],
+            speed: [2, 6], life: [0.35, 0.7], size: [0.1, 0.2],
+            colors: w.body.color === 'yellow' ? ['#fff6c8', '#ffd54a', '#ffffff'] : [mp.hi, mp.base[0], '#ffffff'],
             kind: 'star', drag: 3
           });
           if (w.blocks.length === 0) fx.warm = 1; // 全部くっついた！
@@ -347,6 +382,36 @@
         case 'nodetach':
           Sfx.nodetach();
           fx.sqVX += 2.5; fx.sqVY -= 2.5;
+          break;
+        case 'transfer':
+          // 乗り移り：新しい体の色で画面の縁が光り、新しい体が白く光り、目が飛んでいく
+          var tp = BP.palette(e.color);
+          var home = w.body.hero;
+          Sfx.transfer(e.color, home);
+          fx.edge.a = 1; fx.edge.rgb = tp.rgb; fx.edge.hold = false;
+          fx.bodyFlash = 1;
+          fx.dim = 1;
+          fx.hitstop = 0.07;
+          fx.sqVX += 3; fx.sqVY += 3;
+          fx.trail.length = 0;
+          fx.blockFlash[e.oldId] = 0.35;
+          fx.eyes.mood = 'surprised'; fx.eyes.moodT = 0.3; fx.eyes.blink = 0;
+          if (fx.eyePrev) {
+            var ec = w.eyeCell();
+            fx.eyeMove = { fx: fx.eyePrev.x, fy: fx.eyePrev.y, tx: w.body.x + ec[0], ty: w.body.y + ec[1], t: 0 };
+          }
+          if (home) fx.warm = 0.8; // 黄色に戻った：一瞬あたたかい色に（参照コマ11）
+          this.lastProgress = w.time;
+          this.burst(e.x, e.y, 16, {
+            speed: [1.5, 5], life: [0.35, 0.7], size: [0.1, 0.2], colors: [tp.hi, tp.base[0], '#ffffff'],
+            kind: 'star', drag: 3
+          });
+          break;
+        case 'notransfer':
+          // 乗り移れない（はなれている・同じ色）：そのブロックが小さく揺れる
+          Sfx.notransfer();
+          if (e.id >= 0) fx.wiggle[e.id] = 1;
+          if (e.id === -1) { fx.sqVX += 2; fx.sqVY -= 2; }
           break;
         case 'armed':
           Sfx.armed();
@@ -399,6 +464,8 @@
     if (!fx.edge.hold) fx.edge.a = decay(fx.edge.a, 3.2);
     else fx.edge.a = 0.75 + 0.25 * Math.sin(this.time * 6);
     for (var id in fx.blockFlash) { fx.blockFlash[id] = decay(fx.blockFlash[id], 6); if (fx.blockFlash[id] < 0.01) delete fx.blockFlash[id]; }
+    for (var wid in fx.wiggle) { fx.wiggle[wid] -= dt * 2.6; if (fx.wiggle[wid] <= 0) delete fx.wiggle[wid]; }
+    if (fx.eyeMove) { fx.eyeMove.t += dt / 0.28; if (fx.eyeMove.t >= 1) fx.eyeMove = null; }
 
     // つぶれ・のび（ばね）
     var kS = 260, dS = 18;
@@ -497,8 +564,9 @@
     if (inp.jump) { pend.jump = true; pend.flickDir = inp.flickDir; }
     if (inp.detach) pend.detach = true;
     if (inp.skip) pend.skip = true;
+    if (inp.transfer) pend.transfer = true;
     var paused = ui.menuTarget > 0 || this.transition;
-    if (paused) { pend.jump = pend.detach = pend.skip = false; inp.dir = 0; inp.held = false; }
+    if (paused) { pend.jump = pend.detach = pend.skip = pend.transfer = false; pend.tap = null; inp.dir = 0; inp.held = false; }
 
     if (fx.hitstop > 0) {
       fx.hitstop -= dt;
@@ -506,8 +574,11 @@
       this.acc += dt;
       var n = 0;
       while (this.acc >= DT && n < 6) {
-        var stepIn = { dir: inp.dir, held: inp.held, jump: pend.jump, detach: pend.detach, skip: pend.skip, flickDir: pend.flickDir };
-        pend.jump = pend.detach = pend.skip = false; pend.flickDir = 0;
+        var stepIn = { dir: inp.dir, held: inp.held, jump: pend.jump, detach: pend.detach, skip: pend.skip, flickDir: pend.flickDir,
+          tap: pend.tap, transfer: pend.transfer };
+        pend.jump = pend.detach = pend.skip = pend.transfer = false; pend.flickDir = 0; pend.tap = null;
+        var wb = this.world.body, wec = this.world.eyeCell();
+        fx.eyePrev = { x: wb.x + wb.off.x + wec[0], y: wb.y + wb.off.y + wec[1] };
         this.world.step(DT, stepIn);
         this.acc -= DT;
         n++;
