@@ -1,0 +1,577 @@
+/*
+ * ゲーム本体：ループ・演出・ヒント・面の切り替え・面えらび・進み具合の保存。
+ */
+(function (root) {
+  'use strict';
+
+  var BP = root.BP;
+  var Engine = BP.Engine, LEVELS = BP.LEVELS, Sfx = BP.Sfx;
+  var DT = 1 / 120;
+  var STORE = 'bp-progress-v1';
+
+  function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+  function rand(a, b) { return a + Math.random() * (b - a); }
+
+  /* ---------- 保存 ---------- */
+  function loadProgress() {
+    try {
+      var s = JSON.parse(root.localStorage.getItem(STORE) || '{}');
+      return { cleared: Array.isArray(s.cleared) ? s.cleared : [], current: s.current | 0 };
+    } catch (e) { return { cleared: [], current: 0 }; }
+  }
+  function saveProgress(p) {
+    try { root.localStorage.setItem(STORE, JSON.stringify(p)); } catch (e) { /* 保存できなくても遊べる */ }
+  }
+
+  /* ---------- 演出の状態 ---------- */
+  function makeFx() {
+    var bubbles = [];
+    for (var i = 0; i < 16; i++) bubbles.push({ x: rand(0, 22), y: rand(0, 16), r: rand(0.03, 0.08), v: rand(0.15, 0.4), ph: rand(0, 6.28) });
+    return {
+      bubbles: bubbles,
+      blockFlash: {},
+      trail: [], trailLife: 0.32, trailT: 0, trailKey: null, trailEdges: null,
+      bodyFlash: 0,
+      squashX: 1, squashY: 1, sqVX: 0, sqVY: 0,
+      eyes: { lookX: 0.5, lookY: 0, mood: 'normal', blink: 0, nextBlink: 2, moodT: 0 },
+      particles: [],
+      hint: null,
+      dim: 0, warm: 0,
+      edge: { a: 0, rgb: '255,214,64', hold: false },
+      hitstop: 0,
+      shake: 0
+    };
+  }
+
+  function Game(canvas) {
+    var self = this;
+    this.canvas = canvas;
+    this.renderer = new BP.Renderer(canvas);
+    this.progress = loadProgress();
+    var q = /[?&]level=(\d+)/.exec(root.location ? root.location.search : '');
+    var start = q ? clamp((q[1] | 0) - 1, 0, LEVELS.length - 1) : clamp(this.progress.current, 0, LEVELS.length - 1);
+    this.ui = {
+      fade: 1, fadeTarget: 0, menuOpen: 0, menuTarget: 0,
+      pressed: null, pressedCard: -1, rewindPulse: 0,
+      cleared: this.progress.cleared, current: start
+    };
+    this.fx = makeFx();
+    this.time = 0;
+    this.acc = 0;
+    this.pending = { jump: false, detach: false, skip: false, flickDir: 0 };
+    this.transition = null;
+    this.celebrate = 0;
+    this.input = new BP.Input(canvas, {
+      onAny: function () { Sfx.unlock(); },
+      uiHit: function (x, y) { return self.uiHit(x, y); },
+      onUIPress: function (id, on) { self.ui.pressed = on ? id : (self.ui.pressed === id ? null : self.ui.pressed); },
+      onUI: function (id) { self.onUI(id); },
+      onPointer: function (kind, x, y) { return self.onPointer(kind, x, y); },
+      onGesture: function (g) { self.onGesture(g); }
+    });
+    this.loadLevel(start, true);
+    this.resize();
+    root.addEventListener('resize', function () { self.resize(); });
+    if (root.visualViewport) root.visualViewport.addEventListener('resize', function () { self.resize(); });
+    root.addEventListener('orientationchange', function () { setTimeout(function () { self.resize(); }, 250); });
+    document.addEventListener('visibilitychange', function () { self.last = 0; });
+    this.last = 0;
+    this.frame = this.frame.bind(this);
+    root.requestAnimationFrame(this.frame);
+  }
+
+  Game.prototype.resize = function () {
+    var vv = root.visualViewport;
+    var w = Math.round(vv ? vv.width : root.innerWidth);
+    var h = Math.round(vv ? vv.height : root.innerHeight);
+    var dpr = Math.min(root.devicePixelRatio || 1, 2);
+    this.renderer.resize(w, h, dpr);
+  };
+
+  /* ---------- 面の読み込み ---------- */
+  Game.prototype.loadLevel = function (i, first) {
+    this.levelIndex = i;
+    this.def = LEVELS[i];
+    this.world = new Engine.World(this.def);
+    this.ui.current = i;
+    this.progress.current = i;
+    saveProgress(this.progress);
+    this.resetAttempt();
+    if (!first) this.ui.fade = 1;
+    this.ui.fadeTarget = 0;
+  };
+
+  Game.prototype.resetAttempt = function () {
+    var fx = this.fx;
+    fx.trail.length = 0; fx.particles.length = 0;
+    fx.blockFlash = {}; fx.bodyFlash = 0; fx.dim = 0; fx.warm = 0;
+    fx.edge.a = 0; fx.edge.hold = false; fx.hitstop = 0;
+    fx.squashX = fx.squashY = 1; fx.sqVX = fx.sqVY = 0;
+    fx.eyes.mood = 'normal'; fx.eyes.moodT = 0;
+    fx.hint = null;
+    this.hintState = (this.def.hints || []).map(function () { return { t: 0, done: false, seen: 0, wasTrue: false }; });
+    this.gestureUsed = {};
+    this.lastProgress = 0;
+    this.lastJump = 0;
+    this.lastAction = 0;
+    this.ui.rewindPulse = 0;
+    this.pending = { jump: false, detach: false, skip: false, flickDir: 0 };
+    this.acc = 0;
+  };
+
+  Game.prototype.rewind = function () {
+    Sfx.rewind();
+    this.world.reset();
+    this.resetAttempt();
+    this.ui.fade = 0.7; this.ui.fadeTarget = 0;
+  };
+
+  Game.prototype.goTo = function (i) {
+    var self = this;
+    this.transition = { t: 0, dur: 0.35, then: function () { self.loadLevel(i); } };
+    this.ui.fadeTarget = 1;
+  };
+
+  /* ---------- UI ---------- */
+  Game.prototype.uiHit = function (x, y) {
+    var btns = this.renderer.uiButtons();
+    for (var i = 0; i < btns.length; i++) {
+      var b = btns[i];
+      if (Math.hypot(x - b.x, y - b.y) <= b.r * 1.25) return b.id;
+    }
+    return null;
+  };
+
+  Game.prototype.onUI = function (id) {
+    if (this.transition) return;
+    if (id === 'menu') {
+      Sfx.ui();
+      this.ui.menuTarget = this.ui.menuTarget ? 0 : 1;
+      this.ui.pressedCard = -1;
+      this.input.reset();
+    } else if (id === 'rewind') {
+      if (this.ui.menuTarget) { this.ui.menuTarget = 0; }
+      if (this.celebrate > 0) return;
+      this.rewind();
+    }
+  };
+
+  Game.prototype.cardAt = function (x, y) {
+    var cards = this.renderer.menuLayout(LEVELS.length);
+    for (var i = 0; i < cards.length; i++) {
+      var c = cards[i];
+      if (x >= c.x - 10 && x <= c.x + c.w + 10 && y >= c.y - 10 && y <= c.y + c.h + 10) return i;
+    }
+    return -1;
+  };
+
+  // 面えらびが開いているときは、指は面えらびの操作になる
+  Game.prototype.onPointer = function (kind, x, y) {
+    if (!this.ui.menuTarget) return false;
+    var c = this.cardAt(x, y);
+    if (kind === 'down') { this.ui.pressedCard = c; this.menuDown = c; }
+    else if (kind === 'move') { this.ui.pressedCard = c === this.menuDown ? c : -1; }
+    else if (kind === 'up') {
+      this.ui.pressedCard = -1;
+      if (c >= 0 && c === this.menuDown) {
+        Sfx.ui();
+        this.ui.menuTarget = 0;
+        this.celebrate = 0;
+        if (c === this.levelIndex) this.rewind();
+        else this.goTo(c);
+      } else if (c < 0 && this.menuDown < 0) {
+        this.ui.menuTarget = 0; // 外側をさわると閉じる
+      }
+    } else this.ui.pressedCard = -1;
+    return true;
+  };
+
+  Game.prototype.onGesture = function (g) {
+    this.gestureUsed[g] = (this.gestureUsed[g] || 0) + 1;
+    this.lastAction = this.world ? this.world.time : 0;
+    var h = this.fx.hint;
+    if (h && h.gesture === g && h.idx >= 0) {
+      var st = this.hintState[h.idx];
+      if (st) { st.done = true; st.seen++; }
+      h.target = 0;
+    }
+  };
+
+  /* ---------- ヒント（文字なし。指のアニメで次の操作を見せる） ---------- */
+  Game.prototype.heroTile = function () {
+    var b = this.world.body;
+    return { x: Math.round(b.x), y: Math.round(b.y) };
+  };
+
+  Game.prototype.standingOnBlock = function () {
+    var w = this.world, b = w.body;
+    if (!b.grounded) return false;
+    var cells = w.bodyAbs();
+    for (var i = 0; i < w.blocks.length; i++) {
+      var bc = w.blockAbs(w.blocks[i]);
+      for (var j = 0; j < cells.length; j++) for (var k = 0; k < bc.length; k++) {
+        var a = cells[j], c = bc[k];
+        if (Math.abs(a[1] + 1 - c[1]) < 0.05 && Math.min(a[0] + 1, c[0] + 1) - Math.max(a[0], c[0]) > 0.1) return true;
+      }
+    }
+    return false;
+  };
+
+  Game.prototype.hintCond = function (h) {
+    var w = this.world, n = w.body.pieces.length;
+    if (h.pieces !== undefined) {
+      if (h.pieces === 0 ? n !== 0 : n < h.pieces) return false;
+    }
+    if (h.when === 'start') {
+      return !this.gestureUsed[h.gesture];
+    }
+    if (h.when === 'pieces') {
+      if (n < (h.min || 1)) return false;
+      if (h.maxX !== undefined && w.body.x > h.maxX) return false;
+      return true;
+    }
+    if (h.when === 'zone') {
+      var p = this.heroTile(), z = h.zone;
+      if (p.x < z[0] || p.x > z[2] || p.y < z[1] || p.y > z[3]) return false;
+      if (h.onBlock && !this.standingOnBlock()) return false;
+      return true;
+    }
+    if (h.when === 'stuck') {
+      return w.time - Math.max(this.lastProgress, this.lastJump || 0) > 3.5;
+    }
+    return false;
+  };
+
+  Game.prototype.updateHints = function (dt) {
+    var fx = this.fx, w = this.world;
+    var hints = this.def.hints || [];
+    var want = -1;
+    if (w.state === 'play' && !this.ui.menuTarget && !this.transition) {
+      for (var i = 0; i < hints.length; i++) {
+        var st = this.hintState[i];
+        var c = this.hintCond(hints[i]);
+        if (!c) { st.t = 0; if (st.wasTrue) st.done = false; st.wasTrue = false; continue; }
+        st.wasTrue = true;
+        if (st.done) continue;
+        st.t += dt;
+        // 一度できた操作は、出すまでの待ち時間を長くする
+        var delay = (hints[i].when === 'start' ? 0.9 : 1.4) + 2.5 * Math.min(st.seen, 2);
+        if (hints[i].when === 'stuck') delay = 0;
+        if (st.t >= delay) want = i;
+      }
+    }
+    var h = fx.hint;
+    if (want >= 0 && (!h || h.idx !== want)) {
+      if (!h || h.alpha < 0.05) fx.hint = h = { idx: want, gesture: hints[want].gesture, alpha: 0, target: 1 };
+      else h.target = 0;
+    } else if (h && want < 0) h.target = 0;
+    else if (h && want === h.idx) h.target = 1;
+    if (h) {
+      h.alpha += (h.target - h.alpha) * Math.min(1, dt * (h.target ? 5 : 9));
+      if (h.target === 0 && h.alpha < 0.02) fx.hint = null;
+    }
+  };
+
+  /* ---------- イベント → 音と演出 ---------- */
+  Game.prototype.burst = function (x, y, n, opt) {
+    var P = this.fx.particles;
+    for (var i = 0; i < n; i++) {
+      var a = opt.angle !== undefined ? opt.angle + rand(-opt.spread, opt.spread) : rand(0, Math.PI * 2);
+      var sp = rand(opt.speed[0], opt.speed[1]);
+      P.push({
+        x: x + rand(-(opt.jx || 0), opt.jx || 0), y: y + rand(-(opt.jy || 0), opt.jy || 0),
+        vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, g: opt.g || 0, drag: opt.drag || 2,
+        age: 0, life: rand(opt.life[0], opt.life[1]), size: rand(opt.size[0], opt.size[1]),
+        color: opt.colors[(Math.random() * opt.colors.length) | 0], kind: opt.kind || 'sq', shrink: opt.shrink !== false
+      });
+    }
+    if (P.length > 400) P.splice(0, P.length - 400);
+  };
+
+  Game.prototype.feetDust = function (n, spread) {
+    var w = this.world, b = w.body, bb = w.bodyBounds();
+    var fy = b.y + bb.maxy + 1;
+    this.burst(b.x + (bb.minx + bb.maxx + 1) / 2, fy - 0.05, n, {
+      jx: bb.w * 0.4, jy: 0.02, speed: [0.6, 2.2], angle: -Math.PI / 2, spread: spread || 1.3,
+      life: [0.25, 0.5], size: [0.06, 0.12], colors: ['rgba(200,215,240,0.8)', 'rgba(255,220,140,0.8)'], g: 2, drag: 4
+    });
+  };
+
+  Game.prototype.handleEvents = function () {
+    var ev = this.world.drainEvents();
+    var fx = this.fx, w = this.world;
+    for (var i = 0; i < ev.length; i++) {
+      var e = ev[i];
+      switch (e.type) {
+        case 'jump':
+          Sfx.jump();
+          fx.sqVX -= 3.5; fx.sqVY += 4.5;
+          this.lastJump = w.time;
+          this.feetDust(5, 0.9);
+          break;
+        case 'land':
+          var k = clamp((e.v || 0) / 8, 0, 1);
+          if (k > 0.2) Sfx.land(e.v);
+          fx.sqVX += 5 * k; fx.sqVY -= 6 * k;
+          if (k > 0.35) this.feetDust(Math.round(4 + 6 * k));
+          break;
+        case 'step':
+          Sfx.step(); fx.sqVY += 1.5;
+          break;
+        case 'bonk':
+          Sfx.bonk();
+          break;
+        case 'merge':
+          Sfx.merge(e.size);
+          fx.bodyFlash = 1;
+          fx.edge.a = 1; fx.edge.rgb = '255,212,58'; fx.edge.hold = false;
+          fx.dim = 1;
+          fx.hitstop = 0.08;
+          fx.sqVX += 4; fx.sqVY += 4;
+          fx.eyes.mood = 'surprised'; fx.eyes.moodT = 0.25;
+          this.lastProgress = w.time;
+          this.burst(e.x, e.y, 18, {
+            speed: [2, 6], life: [0.35, 0.7], size: [0.1, 0.2], colors: ['#fff6c8', '#ffd54a', '#ffffff'],
+            kind: 'star', drag: 3
+          });
+          if (w.blocks.length === 0) fx.warm = 1; // 全部くっついた！
+          break;
+        case 'detach':
+          Sfx.detach();
+          fx.blockFlash[e.id] = 0.8;
+          fx.sqVY += 3;
+          fx.eyes.blink = 0.12;
+          this.lastProgress = w.time;
+          this.burst(e.x, e.y, 10, { speed: [1.5, 4], life: [0.25, 0.5], size: [0.07, 0.13], colors: ['#ffe38a', '#ffffff'], drag: 4 });
+          break;
+        case 'nodetach':
+          Sfx.nodetach();
+          fx.sqVX += 2.5; fx.sqVY -= 2.5;
+          break;
+        case 'armed':
+          Sfx.armed();
+          fx.blockFlash[e.id] = 0.35;
+          break;
+        case 'blockLand':
+          Sfx.land(e.v * 0.6);
+          this.burst(e.x + 0.5, e.y + 1, 4, { jx: 0.4, speed: [0.5, 1.6], angle: -Math.PI / 2, spread: 1.3, life: [0.2, 0.4], size: [0.05, 0.1], colors: ['rgba(200,215,240,0.8)'], g: 2, drag: 4 });
+          break;
+        case 'blockRespawn':
+          this.burst(e.x + 0.5, e.y + 0.5, 12, { speed: [1, 3], life: [0.3, 0.6], size: [0.08, 0.14], colors: ['#ffe38a', '#ffffff'], kind: 'star' });
+          break;
+        case 'clear':
+          Sfx.clear();
+          fx.edge.a = 1; fx.edge.rgb = '110,240,80'; fx.edge.hold = true;
+          fx.eyes.mood = 'happy'; fx.eyes.moodT = 99;
+          fx.bodyFlash = 0.6;
+          this.lastProgress = w.time;
+          this.burst(e.x, e.y, 34, { speed: [2.5, 8], life: [0.6, 1.2], size: [0.12, 0.24], colors: ['#b8ff8a', '#ffffff', '#6be63a', '#ffe36a'], kind: 'star', drag: 2.2, g: 1.5 });
+          this.markCleared();
+          break;
+        case 'respawn':
+          Sfx.respawn();
+          fx.eyes.mood = 'surprised'; fx.eyes.moodT = 0.6;
+          fx.trail.length = 0;
+          this.burst(e.x + 0.5, e.y + 0.5, 16, { speed: [1, 3.5], life: [0.35, 0.7], size: [0.08, 0.16], colors: ['#ffe38a', '#ffffff', '#9fd0ff'], kind: 'star' });
+          this.lastProgress = w.time;
+          break;
+        case 'introEnd':
+          this.lastProgress = w.time;
+          break;
+      }
+    }
+  };
+
+  Game.prototype.markCleared = function () {
+    var id = this.def.id;
+    if (this.progress.cleared.indexOf(id) < 0) this.progress.cleared.push(id);
+    this.ui.cleared = this.progress.cleared;
+    saveProgress(this.progress);
+  };
+
+  /* ---------- 演出の更新 ---------- */
+  Game.prototype.updateFx = function (dt) {
+    var fx = this.fx, w = this.world, b = w.body;
+    var decay = function (v, rate) { return v * Math.exp(-dt * rate); };
+    fx.bodyFlash = decay(fx.bodyFlash, 6);
+    fx.dim = decay(fx.dim, 7);
+    fx.warm = decay(fx.warm, 1.6);
+    if (!fx.edge.hold) fx.edge.a = decay(fx.edge.a, 3.2);
+    else fx.edge.a = 0.75 + 0.25 * Math.sin(this.time * 6);
+    for (var id in fx.blockFlash) { fx.blockFlash[id] = decay(fx.blockFlash[id], 6); if (fx.blockFlash[id] < 0.01) delete fx.blockFlash[id]; }
+
+    // つぶれ・のび（ばね）
+    var kS = 260, dS = 18;
+    fx.sqVX += (-(fx.squashX - 1) * kS - fx.sqVX * dS) * dt;
+    fx.sqVY += (-(fx.squashY - 1) * kS - fx.sqVY * dS) * dt;
+    fx.squashX = clamp(fx.squashX + fx.sqVX * dt, 0.75, 1.3);
+    fx.squashY = clamp(fx.squashY + fx.sqVY * dt, 0.75, 1.3);
+
+    // 目
+    var E = fx.eyes;
+    var lx = b.facing * 0.6, ly = 0;
+    if (b.vy < -2) ly = -0.8; else if (b.vy > 3) ly = 0.7;
+    E.lookX += (lx - E.lookX) * Math.min(1, dt * 10);
+    E.lookY += (ly - E.lookY) * Math.min(1, dt * 10);
+    E.nextBlink -= dt;
+    if (E.nextBlink <= 0) { E.blink = 0.13; E.nextBlink = rand(2.2, 5); }
+    E.blink = Math.max(0, E.blink - dt);
+    E.moodT -= dt;
+    if (E.moodT <= 0) {
+      if (E.mood === 'surprised' && w.state === 'play' && w.time - this.lastProgress < 1.2) { E.mood = 'happy'; E.moodT = 0.6; }
+      else E.mood = 'normal';
+    }
+    if (w.state === 'play' && b.vy > 6.5 && E.mood === 'normal') { E.mood = 'surprised'; E.moodT = 0.1; }
+    // まだ何もしていない最初の1秒は「- -」の目（参照画像のコマ1）
+    if (w.state === 'intro' && w.introT < 0.25) E.blink = Math.max(E.blink, 0.02);
+
+    // 残像の枠（速く動いているとき）
+    var rel = w.bodyRel();
+    if (fx.trailKey !== rel) { fx.trailKey = rel; fx.trailEdges = BP.outlineEdges(rel); }
+    var speed = Math.hypot(b.vx, b.vy);
+    fx.trailT -= dt;
+    if ((speed > 4.2 || w.state === 'intro') && fx.trailT <= 0 && w.state !== 'clear') {
+      fx.trail.push({ x: b.x + b.off.x, y: b.y + b.off.y, edges: fx.trailEdges, age: 0 });
+      fx.trailT = 0.045;
+    }
+    for (var i = fx.trail.length - 1; i >= 0; i--) {
+      fx.trail[i].age += dt;
+      if (fx.trail[i].age >= fx.trailLife) fx.trail.splice(i, 1);
+    }
+
+    // 粒
+    var P = fx.particles;
+    for (var j = P.length - 1; j >= 0; j--) {
+      var p = P[j];
+      p.age += dt;
+      if (p.age >= p.life) { P.splice(j, 1); continue; }
+      var dr = Math.exp(-dt * p.drag);
+      p.vx *= dr; p.vy = p.vy * dr + p.g * dt;
+      p.x += p.vx * dt; p.y += p.vy * dt;
+    }
+
+    // 泡
+    for (var q = 0; q < fx.bubbles.length; q++) {
+      var bu = fx.bubbles[q];
+      bu.y -= bu.v * dt;
+      bu.x += Math.sin(this.time * 0.8 + bu.ph) * 0.08 * dt;
+      if (bu.y < -0.5) { bu.y = 16.5; bu.x = rand(0, 22); }
+      var c = Math.floor(bu.x), r = Math.floor(bu.y);
+      bu.hidden = r >= w.H || w.solid(c, r);
+    }
+
+    // 巻き戻しボタンをそっと光らせる（長いあいだ進まないとき）
+    var stuck = w.state === 'play' && (w.time - this.lastProgress > 25);
+    this.ui.rewindPulse += ((stuck ? 1 : 0) - this.ui.rewindPulse) * Math.min(1, dt * 3);
+  };
+
+  /* ---------- ループ ---------- */
+  Game.prototype.frame = function (ts) {
+    root.requestAnimationFrame(this.frame);
+    var dt = this.last ? (ts - this.last) / 1000 : 1 / 60;
+    this.last = ts;
+    if (!(dt > 0)) dt = 1 / 60;
+    dt = Math.min(dt, 0.1);
+    this.update(dt);
+    this.draw();
+  };
+
+  Game.prototype.update = function (dt) {
+    var ui = this.ui, fx = this.fx;
+    this.time += dt;
+    ui.fade += (ui.fadeTarget - ui.fade) * Math.min(1, dt * 9);
+    if (Math.abs(ui.fade - ui.fadeTarget) < 0.004) ui.fade = ui.fadeTarget;
+    ui.menuOpen += (ui.menuTarget - ui.menuOpen) * Math.min(1, dt * 12);
+
+    if (this.transition) {
+      this.transition.t += dt;
+      if (this.transition.t >= this.transition.dur) {
+        var then = this.transition.then;
+        this.transition = null;
+        then();
+      }
+    }
+
+    var inp = this.input.consume();
+    var pend = this.pending;
+    if (inp.jump) { pend.jump = true; pend.flickDir = inp.flickDir; }
+    if (inp.detach) pend.detach = true;
+    if (inp.skip) pend.skip = true;
+    var paused = ui.menuTarget > 0 || this.transition;
+    if (paused) { pend.jump = pend.detach = pend.skip = false; inp.dir = 0; inp.held = false; }
+
+    if (fx.hitstop > 0) {
+      fx.hitstop -= dt;
+    } else if (!paused) {
+      this.acc += dt;
+      var n = 0;
+      while (this.acc >= DT && n < 6) {
+        var stepIn = { dir: inp.dir, held: inp.held, jump: pend.jump, detach: pend.detach, skip: pend.skip, flickDir: pend.flickDir };
+        pend.jump = pend.detach = pend.skip = false; pend.flickDir = 0;
+        this.world.step(DT, stepIn);
+        this.acc -= DT;
+        n++;
+        this.handleEvents();
+        if (fx.hitstop > 0) { this.acc = 0; break; }
+      }
+      if (n >= 6) this.acc = 0;
+    }
+
+    this.updateHints(dt);
+    this.updateFx(dt);
+
+    // クリアしたら次の面へ
+    if (this.world.finished && !this.transition && !this.celebrate) {
+      if (this.levelIndex < LEVELS.length - 1) this.goTo(this.levelIndex + 1);
+      else this.startCelebration();
+    }
+    if (this.celebrate > 0) this.updateCelebration(dt);
+  };
+
+  // 全部クリア：星がたくさん降って、そのあと面えらびを開く
+  Game.prototype.startCelebration = function () {
+    this.celebrate = 4.5;
+    this.celebrateT = 0;
+    Sfx.fanfare();
+    this.fx.edge.hold = true; this.fx.edge.rgb = '255,222,90';
+  };
+
+  Game.prototype.updateCelebration = function (dt) {
+    this.celebrate -= dt;
+    this.celebrateT += dt;
+    var w = this.world;
+    if (Math.random() < dt * 40) {
+      this.burst(rand(1, w.W - 1), -0.5, 1, {
+        speed: [1.5, 3.5], angle: Math.PI / 2, spread: 0.5, life: [3.8, 5], size: [0.16, 0.3],
+        colors: ['#ffe36a', '#b8ff8a', '#ffffff', '#ffb347', '#8fd3ff'], kind: 'star', g: 2.5, drag: 0.6, shrink: false
+      });
+    }
+    if (Math.random() < dt * 2.5) Sfx.merge(2 + ((Math.random() * 14) | 0));
+    if (this.celebrate <= 0) {
+      // 面えらびを開き、うしろでは第1面を用意しておく（もう一回あそべる）
+      this.celebrate = 0;
+      this.ui.menuTarget = 1;
+      this.loadLevel(0);
+    }
+  };
+
+  Game.prototype.draw = function () {
+    var fx = this.fx;
+    var sx = fx.squashX, sy = fx.squashY;
+    // 体の大きさに応じてばねの強さを弱める
+    var bb = this.world.bodyBounds();
+    var k = 1 / Math.sqrt(Math.max(1, Math.max(bb.w, bb.h) * 0.7));
+    fx.squashX = 1 + (sx - 1) * k; fx.squashY = 1 + (sy - 1) * k;
+    this.renderer.draw(this.world, fx, this.ui, this.time);
+    fx.squashX = sx; fx.squashY = sy;
+  };
+
+  BP.Game = Game;
+
+  function boot() {
+    var canvas = document.getElementById('game');
+    BP.game = new Game(canvas);
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+})(window);
