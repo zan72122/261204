@@ -49,7 +49,9 @@
       // 第3拡張：パネルの揺れ・形が合ったときの明るさ・型の光・割れた瞬間の白い残像
       panelBump: {}, panelHot: {}, moldGlow: {}, panelGhosts: [],
       // 第4拡張：扉の開き具合（0＝閉・1＝開）、スイッチに乗っている重さ（増えたら小さく鳴らす）、シーソーが動いているか
-      gateK: 0, swW: 0, ssMoving: false
+      gateK: 0, swW: 0, ssMoving: false,
+      // 第5拡張：塗り替えの途中（下から新しい色がのぼる）、泉の波紋、ゴールの絵のゆれ・光
+      paintWipe: null, blockWipe: {}, ripples: [], goalShake: 0, goalGlow: 0
     };
   }
 
@@ -62,7 +64,7 @@
     var start = q ? clamp((q[1] | 0) - 1, 0, LEVELS.length - 1) : clamp(this.progress.current, 0, LEVELS.length - 1);
     this.ui = {
       fade: 1, fadeTarget: 0, menuOpen: 0, menuTarget: 0,
-      pressed: null, pressedCard: -1, rewindPulse: 0,
+      pressed: null, pressedCard: -1, pressedArrow: 0, menuPage: 0, rewindPulse: 0,
       cleared: this.progress.cleared, current: start
     };
     this.fx = makeFx();
@@ -121,6 +123,7 @@
     fx.wiggle = {}; fx.eyeMove = null; fx.eyePrev = null;
     fx.panelBump = {}; fx.panelHot = {}; fx.moldGlow = {}; fx.panelGhosts.length = 0; fx.shake = 0;
     fx.gateK = 0; fx.swW = 0; fx.ssMoving = false;
+    fx.paintWipe = null; fx.blockWipe = {}; fx.ripples.length = 0; fx.goalShake = 0; fx.goalGlow = 0;
     fx.eyes.mood = 'normal'; fx.eyes.moodT = 0;
     fx.hint = null;
     this.hintState = (this.def.hints || []).map(function () { return { t: 0, done: false, seen: 0, wasTrue: false }; });
@@ -162,6 +165,7 @@
       Sfx.ui();
       this.ui.menuTarget = this.ui.menuTarget ? 0 : 1;
       this.ui.pressedCard = -1;
+      if (this.ui.menuTarget) this.ui.menuPage = this.renderer.pageOf(this.levelIndex);
       this.input.reset();
     } else if (id === 'rewind') {
       if (this.ui.menuTarget) { this.ui.menuTarget = 0; }
@@ -171,32 +175,43 @@
   };
 
   Game.prototype.cardAt = function (x, y) {
-    var cards = this.renderer.menuLayout(LEVELS.length);
+    var cards = this.renderer.menuCards(this.ui.menuPage);
     for (var i = 0; i < cards.length; i++) {
       var c = cards[i];
-      if (x >= c.x - 10 && x <= c.x + c.w + 10 && y >= c.y - 10 && y <= c.y + c.h + 10) return i;
+      if (x >= c.x - 10 && x <= c.x + c.w + 10 && y >= c.y - 10 && y <= c.y + c.h + 10) return c.i;
     }
     return -1;
+  };
+  // 第5拡張：面えらびのページをめくる矢印
+  Game.prototype.arrowAt = function (x, y) {
+    var ar = this.renderer.menuArrows(this.ui.menuPage);
+    for (var i = 0; i < ar.length; i++) if (Math.hypot(x - ar[i].x, y - ar[i].y) <= ar[i].r * 1.3) return ar[i].dir;
+    return 0;
   };
 
   // 面えらびが開いているときは、指は面えらびの操作になる
   Game.prototype.onPointer = function (kind, x, y) {
     if (!this.ui.menuTarget) return false;
-    var c = this.cardAt(x, y);
-    if (kind === 'down') { this.ui.pressedCard = c; this.menuDown = c; }
-    else if (kind === 'move') { this.ui.pressedCard = c === this.menuDown ? c : -1; }
+    var c = this.cardAt(x, y), ad = this.arrowAt(x, y);
+    if (kind === 'down') { this.ui.pressedCard = c; this.menuDown = c; this.ui.pressedArrow = ad; this.arrowDown = ad; }
+    else if (kind === 'move') { this.ui.pressedCard = c === this.menuDown ? c : -1; this.ui.pressedArrow = ad === this.arrowDown ? ad : 0; }
     else if (kind === 'up') {
-      this.ui.pressedCard = -1;
-      if (c >= 0 && c === this.menuDown) {
+      this.ui.pressedCard = -1; this.ui.pressedArrow = 0;
+      if (ad && ad === this.arrowDown) {
+        Sfx.ui();
+        this.ui.menuPage = clamp(this.ui.menuPage + ad, 0, this.renderer.menuPages().length - 1);
+        this.arrowDown = 0;
+      } else if (c >= 0 && c === this.menuDown) {
         Sfx.ui();
         this.ui.menuTarget = 0;
         this.celebrate = 0;
         if (c === this.levelIndex) this.rewind();
         else this.goTo(c);
-      } else if (c < 0 && this.menuDown < 0) {
+      } else if (c < 0 && this.menuDown < 0 && !this.arrowDown) {
         this.ui.menuTarget = 0; // 外側をさわると閉じる
       }
-    } else this.ui.pressedCard = -1;
+      this.arrowDown = 0;
+    } else { this.ui.pressedCard = -1; this.ui.pressedArrow = 0; }
     return true;
   };
 
@@ -529,9 +544,55 @@
           Sfx.whoosh();
           fx.eyes.mood = 'surprised'; fx.eyes.moodT = 0.5;
           break;
+        // 第5拡張：泉で塗り替わった（体は、下から新しい色がのぼる。しぶきと波紋。画面の縁が新しい色に光る）
+        case 'paint':
+          var npal = BP.palette(e.color);
+          var drops = [npal.hi, npal.base[0], npal.base[1], '#ffffff'];
+          ripples(fx, e.cells, w, e.color);
+          if (e.target === 'body') {
+            Sfx.splash(e.color, false);
+            fx.paintWipe = { from: e.from, t: 0 };
+            fx.edge.a = 0.85; fx.edge.rgb = npal.rgb; fx.edge.hold = false;
+            fx.bodyFlash = Math.max(fx.bodyFlash, 0.35);
+            fx.sqVX -= 2.5; fx.sqVY += 3;
+            fx.eyes.mood = 'surprised'; fx.eyes.moodT = 0.3;
+            this.lastProgress = w.time;
+            this.burst(e.x, e.y - 0.05, 22, { jx: 0.5, speed: [2.5, 6.5], angle: -Math.PI / 2, spread: 1.1, life: [0.4, 0.75], size: [0.08, 0.17], colors: drops, g: 14, drag: 1.2 });
+          } else {
+            Sfx.splash(e.color, true);
+            fx.blockWipe[e.id] = { from: e.from, t: 0 };
+            fx.blockFlash[e.id] = 0.3;
+            this.burst(e.x, e.y - 0.05, 10, { jx: 0.4, speed: [1.8, 4.5], angle: -Math.PI / 2, spread: 1.0, life: [0.35, 0.6], size: [0.06, 0.13], colors: drops, g: 14, drag: 1.2 });
+          }
+          break;
+        // 第5拡張：ゴールの条件に合わない体は入れない（絵がふるえる・ぼよん）。合うと、絵がきらっと光る
+        case 'goalRefuse':
+          Sfx.boing();
+          fx.goalShake = 1;
+          fx.eyes.mood = 'surprised'; fx.eyes.moodT = 0.4;
+          if (e.side) { fx.sqVX -= 6; fx.sqVY += 4; }
+          this.burst(w.goal.x + 0.5 - (e.side || 0) * 0.5, w.goal.y + 0.5, 6, { jy: 0.3, angle: e.side > 0 ? Math.PI : 0, spread: 1, speed: [1, 3], life: [0.2, 0.4], size: [0.06, 0.11], colors: ['rgba(200,255,170,0.9)', '#ffffff'], drag: 5 });
+          break;
+        case 'exitMatch':
+          Sfx.ping();
+          fx.goalGlow = 1;
+          break;
       }
     }
   };
+
+  // 第5拡張：塗った泉（体やブロックの下にある泉のマス）に波紋を出す
+  // （塗られるのは泉に 0.3 マス以上乗ったとき。泉の側から、その色の泉に乗っているマスがあるかを見る）
+  function ripples(fx, cells, w, color) {
+    (w.fountains || []).forEach(function (f) {
+      if (f.color !== color) return;
+      var on = (cells || []).some(function (c) {
+        return Math.min(c[0] + 1, f.x + 1) - Math.max(c[0], f.x) >= 0.25 && Math.abs(c[1] + 1 - f.y) < 0.35;
+      });
+      if (on) fx.ripples.push({ x: f.x + 0.5, y: f.y, t: 0, color: color });
+    });
+    if (fx.ripples.length > 12) fx.ripples.splice(0, fx.ripples.length - 12);
+  }
 
   Game.prototype.markCleared = function () {
     var id = this.def.id;
@@ -552,6 +613,12 @@
     for (var id in fx.blockFlash) { fx.blockFlash[id] = decay(fx.blockFlash[id], 6); if (fx.blockFlash[id] < 0.01) delete fx.blockFlash[id]; }
     for (var wid in fx.wiggle) { fx.wiggle[wid] -= dt * 2.6; if (fx.wiggle[wid] <= 0) delete fx.wiggle[wid]; }
     if (fx.eyeMove) { fx.eyeMove.t += dt / 0.28; if (fx.eyeMove.t >= 1) fx.eyeMove = null; }
+    // 第5拡張：塗り替え・波紋・ゴールの絵
+    if (fx.paintWipe) { fx.paintWipe.t += dt / 0.32; if (fx.paintWipe.t >= 1) fx.paintWipe = null; }
+    for (var bwid in fx.blockWipe) { fx.blockWipe[bwid].t += dt / 0.32; if (fx.blockWipe[bwid].t >= 1) delete fx.blockWipe[bwid]; }
+    for (var ri = fx.ripples.length - 1; ri >= 0; ri--) { fx.ripples[ri].t += dt / 0.6; if (fx.ripples[ri].t >= 1) fx.ripples.splice(ri, 1); }
+    fx.goalShake = Math.max(0, fx.goalShake - dt * 2.5);
+    fx.goalGlow = decay(fx.goalGlow, 3);
 
     // つぶれ・のび（ばね）
     var kS = 260, dS = 18;
@@ -745,6 +812,7 @@
       // 面えらびを開き、うしろでは第1面を用意しておく（もう一回あそべる）
       this.celebrate = 0;
       this.ui.menuTarget = 1;
+      this.ui.menuPage = 0;
       this.loadLevel(0);
     }
   };

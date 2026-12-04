@@ -46,6 +46,11 @@
     blue: {
       base: ['#2f8df5', '#2781ea'], core: '#3a98ff', hi: '#aedfff', lo: '#1a50a2', side: 'rgba(6,30,90,0.28)', locked: '#93c6f7',
       rgb: '80,170,255', floor: '90,180,255', trail: [80, 140, 235]
+    },
+    // 第5拡張：赤（新しい色）。黄・青と明るさをそろえ、ゴールの緑とまぎれない、少し桃色よりの赤
+    red: {
+      base: ['#ec4d5a', '#e0414f'], core: '#f45a67', hi: '#ffc2c6', lo: '#9c1f2b', side: 'rgba(90,6,20,0.28)', locked: '#f5a3aa',
+      rgb: '255,96,108', floor: '255,120,120', trail: [235, 92, 104]
     }
   };
   function palette(c) { return PAL[c] || PAL.yellow; }
@@ -146,8 +151,9 @@
   Renderer.prototype.solidExt = function (world, c, r) {
     if (c < 0 || c >= world.W) return true;
     if (r < 0) return true;
-    if (r >= world.H) return world.grid[(world.H - 1) * world.W + c] === 1;
-    return world.grid[r * world.W + c] === 1;
+    var v = r >= world.H ? world.grid[(world.H - 1) * world.W + c] : world.grid[r * world.W + c];
+    // 第5拡張：泉（5）も床と同じく固い。くぼみと絵の具は動く層で上から描く
+    return v === 1 || v === 5;
   };
 
   Renderer.prototype.buildStatic = function (world) {
@@ -295,6 +301,34 @@
   };
 
   // 体と違う色のブロックが横で接している辺
+  // 第5拡張：塗り替わる途中の絵。前の色の形を、のぼってくる線より上だけに描き、線のところに新しい色のつやを引く
+  Renderer.prototype.paintWipe = function (rel, px, py, bb, t, oldOpt, newPal) {
+    var ctx = this.ctx, T = this.T;
+    var top = py + bb.miny * T, bot = py + (bb.maxy + 1) * T;
+    var line = bot - (bot - top + T * 0.1) * easeOut(clamp(t, 0, 1));
+    ctx.save();
+    ctx.beginPath(); ctx.rect(px + bb.minx * T - T, top - T, (bb.maxx - bb.minx + 3) * T, line - top + T); ctx.clip();
+    this.drawPoly(rel, px, py, oldOpt);
+    ctx.restore();
+    if (line > top) {
+      ctx.save();
+      var k;
+      ctx.beginPath();
+      for (k = 0; k < rel.length; k++) ctx.rect(px + rel[k][0] * T, py + rel[k][1] * T, T, T);
+      ctx.clip();
+      ctx.fillStyle = newPal.hi;
+      ctx.globalAlpha = 0.85;
+      ctx.beginPath();
+      var x0 = px + bb.minx * T, x1 = px + (bb.maxx + 1) * T, n = Math.max(4, (bb.maxx - bb.minx + 1) * 4);
+      ctx.moveTo(x0, line + T * 0.06);
+      for (k = 0; k <= n; k++) ctx.lineTo(x0 + (x1 - x0) * k / n, line + Math.sin(k * 1.7 + t * 9) * T * 0.04 - T * 0.03);
+      ctx.lineTo(x1, line + T * 0.06);
+      ctx.closePath(); ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.restore();
+    }
+  };
+
   Renderer.prototype.drawContacts = function (world, pal, blink) {
     var ctx = this.ctx, T = this.T, b = world.body;
     var body = world.bodyAbs(), E = 0.06, segs = [];
@@ -383,6 +417,163 @@
     ctx.stroke();
   };
 
+  /* ---------- 第5拡張：絵の具の泉 ---------- */
+  // 床のくぼみに、縁まで絵の具がたまった泉。表面はゆっくり波うち、泡がのぼってはじける。上はうっすら色に光る
+  Renderer.prototype.drawFountains = function (world, fx, time) {
+    var ctx = this.ctx, T = this.T, F = world.fountains;
+    var inset = T * 0.11, lw = Math.max(2, T * 0.07);
+    for (var i = 0; i < F.length; i++) {
+      var f = F[i], pal = palette(f.color);
+      var x0 = this.X(f.x), y0 = this.Y(f.y);
+      var L = x0 + inset, R = x0 + T - inset, top = y0 + T * 0.13, bot = y0 + T * 0.86, wdt = R - L;
+      // 上の光
+      ctx.globalCompositeOperation = 'lighter';
+      var gl = ctx.createRadialGradient(x0 + T / 2, top, T * 0.05, x0 + T / 2, top, T * 0.95);
+      var ga = 0.2 + 0.06 * Math.sin(time * 2.4 + f.x);
+      gl.addColorStop(0, 'rgba(' + pal.rgb + ',' + ga.toFixed(3) + ')'); gl.addColorStop(1, 'rgba(' + pal.rgb + ',0)');
+      ctx.fillStyle = gl;
+      ctx.fillRect(x0 - T * 0.5, top - T, T * 2, T * 1.2);
+      ctx.globalCompositeOperation = 'source-over';
+      // くぼみ（暗い縁）
+      ctx.fillStyle = C.wall;
+      ctx.beginPath(); rrect(ctx, L - lw * 0.5, y0, wdt + lw, bot - y0 + lw * 0.6, 0, 0, T * 0.26, T * 0.26); ctx.fill();
+      // 絵の具
+      var lg = ctx.createLinearGradient(0, top, 0, bot);
+      lg.addColorStop(0, pal.hi); lg.addColorStop(0.18, pal.base[0]); lg.addColorStop(1, pal.lo);
+      ctx.fillStyle = lg;
+      ctx.beginPath();
+      var n = 8, k;
+      ctx.moveTo(L, top);
+      for (k = 0; k <= n; k++) {
+        var xx = L + wdt * k / n;
+        ctx.lineTo(xx, top + Math.sin(time * 3.1 + k * 0.9 + f.x * 1.7) * T * 0.022);
+      }
+      ctx.lineTo(R, bot - T * 0.2);
+      ctx.quadraticCurveTo(R, bot, R - T * 0.2, bot);
+      ctx.lineTo(L + T * 0.2, bot);
+      ctx.quadraticCurveTo(L, bot, L, bot - T * 0.2);
+      ctx.closePath(); ctx.fill();
+      // 表面のつや
+      ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.lineWidth = Math.max(1, T * 0.035); ctx.lineCap = 'round';
+      ctx.beginPath();
+      var sh = (time * 0.35 + f.x * 0.37) % 1;
+      ctx.moveTo(L + wdt * (0.1 + 0.5 * sh), top + T * 0.05); ctx.lineTo(L + wdt * (0.3 + 0.5 * sh), top + T * 0.05);
+      ctx.stroke();
+      // 泡：底からのぼって、表面ではじける
+      for (k = 0; k < 3; k++) {
+        var hs = hash(f.x * 7 + f.y, k), ph = (time * (0.45 + 0.2 * hs) + hs * 3) % 1;
+        var bx = L + wdt * (0.2 + 0.6 * hash(f.x, k + 5)) + Math.sin(time * 4 + k) * T * 0.02;
+        var by = bot - T * 0.08 - ph * (bot - top - T * 0.1);
+        var br = T * (0.035 + 0.03 * ph);
+        if (ph > 0.94) {
+          ctx.strokeStyle = 'rgba(255,255,255,' + ((1 - ph) * 8).toFixed(3) + ')'; ctx.lineWidth = 1;
+          ctx.beginPath(); ctx.arc(bx, top, br * 2.2, Math.PI, Math.PI * 2); ctx.stroke();
+          continue;
+        }
+        ctx.fillStyle = 'rgba(255,255,255,' + (0.18 + 0.3 * ph).toFixed(3) + ')';
+        ctx.beginPath(); ctx.arc(bx, by, br, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    // 塗った瞬間の波紋
+    var rp = fx.ripples || [];
+    for (var j = 0; j < rp.length; j++) {
+      var q = rp[j], a = 1 - q.t;
+      if (a <= 0) continue;
+      var rpal = palette(q.color);
+      ctx.strokeStyle = 'rgba(' + rpal.rgb + ',' + (0.9 * a).toFixed(3) + ')';
+      ctx.lineWidth = Math.max(1.5, T * 0.06 * a);
+      ctx.beginPath(); ctx.ellipse(this.X(q.x), this.Y(q.y) + T * 0.13, T * (0.3 + 1.4 * q.t), T * (0.08 + 0.3 * q.t), 0, 0, Math.PI * 2); ctx.stroke();
+    }
+  };
+
+  /* ---------- 第5拡張：ゴールの条件（ちょうど判定）---------- */
+  // 文字を使わずに見せる：ゴールの上の小さな「この体で来てね」の絵（マスの数・色・形）、ゴールを囲む色の輪、
+  // 形の決まりがあれば、ゴールの手前にその形の影（点線）。いまの体が条件に合うと、絵とゴールが明るくなる
+  Renderer.prototype.exitIconCells = function (X) {
+    if (X.shape) {
+      var mx = Infinity, my = Infinity;
+      X.shape.cells.forEach(function (c) { mx = Math.min(mx, c[0]); my = Math.min(my, c[1]); });
+      return X.shape.cells.map(function (c) { return [c[0] - mx, c[1] - my]; });
+    }
+    var out = [];
+    for (var i = 0; i < (X.size || 0); i++) out.push([i, 0]);
+    return out;
+  };
+  Renderer.prototype.drawExitShadow = function (world, fx, time) {
+    var X = world.exit, ctx = this.ctx, T = this.T;
+    if (!X || !X.shape || world.state === 'clear') return;
+    var pal = X.color ? palette(X.color) : null, ok = world.exitMatched;
+    var cells = X.shape.cells;
+    ctx.fillStyle = pal ? 'rgba(' + pal.rgb + ',' + (ok ? 0.26 : 0.13).toFixed(3) + ')' : 'rgba(220,235,255,0.12)';
+    for (var k = 0; k < cells.length; k++) ctx.fillRect(this.X(cells[k][0]) + 1, this.Y(cells[k][1]) + 1, T - 2, T - 2);
+    ctx.save();
+    ctx.setLineDash([T * 0.16, T * 0.12]);
+    ctx.lineDashOffset = -time * T * 0.5;
+    ctx.lineCap = 'round';
+    ctx.lineWidth = Math.max(2, T * 0.07);
+    ctx.strokeStyle = ok ? 'rgba(190,255,150,0.95)' : 'rgba(170,235,140,0.6)';
+    this.edgePath(cells); ctx.stroke();
+    ctx.restore();
+  };
+  Renderer.prototype.drawExitSign = function (world, fx, time) {
+    var X = world.exit, ctx = this.ctx, T = this.T;
+    if (!X || world.state === 'clear') return;
+    var g = world.goal, ok = world.exitMatched;
+    var pal = X.color ? palette(X.color) : null;
+    var shake = fx.goalShake || 0, glow = fx.goalGlow || 0;
+    var gx = this.X(g.x) + T / 2 + Math.sin(time * 46) * shake * T * 0.12, gy = this.Y(g.y);
+    // 色の輪（ゴールを囲む）
+    if (pal) {
+      var rg = T * 0.06, rad = T * 0.24, pl = 0.75 + 0.25 * Math.sin(time * 3.2);
+      ctx.lineWidth = T * 0.13;
+      ctx.strokeStyle = pal.base[0];
+      ctx.globalAlpha = pl;
+      ctx.beginPath(); rrect(ctx, this.X(g.x) - rg, gy - rg, T + 2 * rg, T + 2 * rg, rad, rad, rad, rad); ctx.stroke();
+      ctx.lineWidth = Math.max(1, T * 0.035); ctx.strokeStyle = pal.hi;
+      ctx.beginPath(); rrect(ctx, this.X(g.x) - rg, gy - rg, T + 2 * rg, T + 2 * rg, rad, rad, rad, rad); ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+    // 「この体で来てね」の小さな絵（ゴールの上）
+    var cells = this.exitIconCells(X);
+    if (!cells.length) return;
+    var cw = 0, chh = 0;
+    cells.forEach(function (c) { cw = Math.max(cw, c[0] + 1); chh = Math.max(chh, c[1] + 1); });
+    var s = T * (cw > 3 ? 0.27 : 0.36), gap = T * 0.045, pad = T * 0.11;
+    var iw = cw * s + (cw - 1) * gap, ih = chh * s + (chh - 1) * gap;
+    var bw = iw + pad * 2, bh = ih + pad * 2;
+    var bob = Math.sin(time * 2.2) * T * 0.04;
+    var bx = gx - bw / 2, by = gy - T * 0.26 - bh + bob;
+    // 右の壁にかからないよう、はみ出す分だけ左へずらす（角はゴールをさしたまま）
+    var maxR = this.X(world.W) - T * 0.15;
+    if (bx + bw > maxR) bx = maxR - bw;
+    // 台紙と、ゴールをさす小さな角
+    ctx.fillStyle = 'rgba(10,20,34,0.78)';
+    ctx.beginPath(); rrect(ctx, bx, by, bw, bh, T * 0.12, T * 0.12, T * 0.12, T * 0.12); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(gx - T * 0.1, by + bh - 0.5); ctx.lineTo(gx, by + bh + T * 0.12); ctx.lineTo(gx + T * 0.1, by + bh - 0.5); ctx.closePath(); ctx.fill();
+    var lit = ok ? 1 : 0;
+    ctx.lineWidth = Math.max(1.5, T * 0.045);
+    ctx.strokeStyle = ok ? 'rgba(150,255,110,' + (0.75 + 0.25 * Math.sin(time * 6)).toFixed(3) + ')' : 'rgba(150,176,214,0.55)';
+    ctx.beginPath(); rrect(ctx, bx, by, bw, bh, T * 0.12, T * 0.12, T * 0.12, T * 0.12); ctx.stroke();
+    // マス（色の決まりがなければ、白っぽいマス＝どの色でもよい）
+    for (var k = 0; k < cells.length; k++) {
+      var cx = bx + pad + cells[k][0] * (s + gap), cy = by + pad + cells[k][1] * (s + gap);
+      ctx.fillStyle = pal ? pal.base[k % 2] : '#dfe7f6';
+      ctx.beginPath(); rrect(ctx, cx, cy, s, s, s * 0.22, s * 0.22, s * 0.22, s * 0.22); ctx.fill();
+      ctx.fillStyle = pal ? pal.hi : '#ffffff';
+      ctx.globalAlpha = 0.7;
+      ctx.fillRect(cx + s * 0.15, cy + s * 0.12, s * 0.7, s * 0.14);
+      ctx.globalAlpha = 1;
+    }
+    if (lit || glow > 0.01) {
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = clamp(0.35 * lit + glow * 0.6, 0, 1);
+      var gsz = Math.max(bw, bh) * 2.2;
+      ctx.drawImage(this.glowG, gx - gsz / 2, by + bh / 2 - gsz / 2, gsz, gsz);
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'source-over';
+    }
+  };
+
   /* ---------- 1フレームの描画 ---------- */
   Renderer.prototype.draw = function (world, fx, ui, time) {
     var ctx = this.ctx, dpr = this.dpr, T;
@@ -405,6 +596,9 @@
     }
 
     this.drawGoal(world, fx, time);
+    // 第5拡張：泉と、ゴールの形の影
+    if (world.fountains && world.fountains.length) this.drawFountains(world, fx, time);
+    if (world.exit) this.drawExitShadow(world, fx, time);
 
     // 第4拡張：風（いつも見える線と葉っぱ・境目の影）、スイッチの板と影のブロック、扉、シーソー
     if (world.weightMode) {
@@ -437,6 +631,12 @@
         flash: Math.max(fx.blockFlash[B.id] || 0, targets.indexOf(B) >= 0 ? 0.06 + 0.16 * blink : 0),
         alpha: born
       });
+      // 第5拡張：泉で塗られた直後は、下から新しい色がのぼってくる（上には前の色が少し残る）
+      var bw0 = fx.blockWipe && fx.blockWipe[B.id];
+      if (bw0 && bw0.t < 1) {
+        var opal = palette(bw0.from), bbn = cellBounds(B.cells);
+        this.paintWipe(B.cells, bx, by, bbn, bw0.t, { pal: opal, colorOf: this.blockColorFn(B, opal) }, bpal);
+      }
       ctx.globalAlpha = 1;
     }
     // 体がさわっている違う色のブロックの辺を、体の色で細く光らせる（参照コマ1・12・13）
@@ -519,6 +719,15 @@
       },
       flash: fx.bodyFlash
     });
+    // 第5拡張：泉で塗られた直後は、下から新しい色がのぼってくる
+    if (fx.paintWipe && fx.paintWipe.t < 1) {
+      var wpal = palette(fx.paintWipe.from);
+      this.paintWipe(rel, bodyX, bodyY, { minx: bb.minx, miny: bb.miny, maxx: bb.maxx, maxy: bb.maxy }, fx.paintWipe.t, {
+        pal: wpal,
+        colorOf: function (ci) { var p = pieceIdx[ci]; return p < 0 ? wpal.core : wpal.base[p % 2]; },
+        offOf: function (ci) { var p = pieceIdx[ci]; return p < 0 ? null : pieces[p].off; }
+      }, pal);
+    }
     // 目は「もとの形」のいちばん下の段に出る（乗り移ると、新しい体の下の方へ）
     var ec = world.eyeCell();
     if (!fx.eyeMove) this.drawEyes(bodyX + ec[0] * T, bodyY + ec[1] * T, fx.eyes, time);
@@ -564,6 +773,9 @@
       }
     }
     ctx.globalAlpha = 1;
+
+    // 第5拡張：ゴールの条件の絵（体より手前に、いつも見える）
+    if (world.exit) this.drawExitSign(world, fx, time);
 
     // ヒントの手
     if (fx.hint && fx.hint.alpha > 0.01) this.drawHint(world, fx.hint, time);
@@ -1169,8 +1381,13 @@
     g.translate((cw - L.W * tt) / 2, (chh - L.H * tt) / 2);
     g.fillStyle = C.cavity; g.fillRect(0, 0, L.W * tt, L.H * tt);
     for (var r = 0; r < L.H; r++) for (var c = 0; c < L.W; c++) {
-      if (L.grid[r * L.W + c] === 1) { g.fillStyle = C.tileB; g.fillRect(c * tt, r * tt, tt + 0.5, tt + 0.5); }
+      if (L.grid[r * L.W + c] === 1 || L.grid[r * L.W + c] === 5) { g.fillStyle = C.tileB; g.fillRect(c * tt, r * tt, tt + 0.5, tt + 0.5); }
     }
+    // 第5拡張：泉（床のくぼみの絵の具）
+    (L.fountains || []).forEach(function (f) {
+      g.fillStyle = palette(f.color).base[0];
+      g.fillRect((f.x + 0.1) * tt, (f.y + 0.12) * tt, tt * 0.8, tt * 0.74);
+    });
     // 第4拡張：風（うすい帯と線）、シーソーの座席と支点、スイッチの板、扉
     (def.wind || []).forEach(function (z) {
       g.fillStyle = 'rgba(' + C.wind.join(',') + ',0.16)';
@@ -1205,6 +1422,11 @@
       B.cells.forEach(function (q) { g.fillRect((B.x + q[0]) * tt + 0.5, (B.y + q[1]) * tt + 0.5, tt - 1, tt - 1); });
     });
     g.fillStyle = C.green; g.fillRect(L.goal.x * tt + 0.5, L.goal.y * tt + 0.5, tt - 1, tt - 1);
+    // 第5拡張：ゴールの色の決まり（輪）
+    if (L.exit && L.exit.color) {
+      g.strokeStyle = palette(L.exit.color).base[0]; g.lineWidth = Math.max(1, tt * 0.3);
+      g.strokeRect((L.goal.x - 0.1) * tt, (L.goal.y - 0.1) * tt, tt * 1.2, tt * 1.2);
+    }
     g.fillStyle = C.hero; g.fillRect(L.spawn.x * tt + 0.5, L.spawn.y * tt + 0.5, tt - 1, tt - 1);
     g.fillStyle = C.eye;
     g.fillRect(L.spawn.x * tt + tt * 0.28, L.spawn.y * tt + tt * 0.4, tt * 0.14, tt * 0.25);
@@ -1213,12 +1435,40 @@
     return cv;
   };
 
+  // 第5拡張：面えらびはページに分ける。1ページ目＝第1〜18面（今までと同じ並び）、2ページ目＝絵の具の泉の面
+  Renderer.prototype.menuPages = function () {
+    var pages = [[], []];
+    root.BP.LEVELS.forEach(function (d, i) { pages[d.paints ? 1 : 0].push(i); });
+    return pages.filter(function (pg) { return pg.length; });
+  };
+  Renderer.prototype.pageOf = function (index) {
+    var pages = this.menuPages();
+    for (var p = 0; p < pages.length; p++) if (pages[p].indexOf(index) >= 0) return p;
+    return 0;
+  };
+  // ページ page のカード（i＝全体の面の番号、k＝ページの中の番号）
+  Renderer.prototype.menuCards = function (page) {
+    var pages = this.menuPages(), pg = pages[clamp(page | 0, 0, pages.length - 1)];
+    return this.menuLayout(pg.length).map(function (cd) { cd.k = cd.i; cd.i = pg[cd.k]; return cd; });
+  };
+  // ページをめくる矢印（左右のまん中）。ないほうの向きは出さない
+  Renderer.prototype.menuArrows = function (page) {
+    var n = this.menuPages().length, out = [];
+    var r = Math.max(24, Math.min(this.w * 0.04, this.h * 0.055)), y = this.h / 2 + Math.min(30, this.h * 0.03);
+    var m = Math.max(r * 1.2, this.w * 0.055);
+    if (page > 0) out.push({ dir: -1, x: m, y: y, r: r });
+    if (page < n - 1) out.push({ dir: 1, x: this.w - m, y: y, r: r });
+    return out;
+  };
+
   Renderer.prototype.menuLayout = function (n) {
-    var cols = n <= 6 ? 3 : 5, rows = Math.ceil(n / cols);
+    var cols = n <= 6 ? 3 : (n <= 16 && n % 4 === 0) ? 4 : 5, rows = Math.ceil(n / cols);
     // 3段のときは、点（面の番号）の段がふえるので間を広く。横にも縦にも収まる大きさにする
     var gk = rows >= 3 ? 0.24 : 0.17;
-    var cw = Math.min(this.w * (cols === 3 ? 0.26 : 0.165), (this.h * 0.74 / rows) * (22 / 16) - 20,
-      this.w * 0.92 / (cols + (cols - 1) * gk), (this.h * 0.8 - 30) / (rows * 16 / 22 + (rows - 1) * gk + 0.3));
+    // ページが2つ以上あるときは、左右にページをめくる矢印の場所をあける
+    var side = this.menuPages().length > 1 ? 0.78 : 0.92;
+    var cw = Math.min(this.w * (cols === 3 ? 0.26 : cols === 4 ? 0.19 : 0.165), (this.h * 0.74 / rows) * (22 / 16) - 20,
+      this.w * side / (cols + (cols - 1) * gk), (this.h * 0.8 - 30) / (rows * 16 / 22 + (rows - 1) * gk + 0.3));
     var ch = cw * 16 / 22;
     var gap = cw * gk;
     var totalW = cols * cw + (cols - 1) * gap, totalH = rows * ch + (rows - 1) * gap;
@@ -1236,10 +1486,11 @@
     ctx.fillStyle = 'rgba(6,11,20,' + (0.82 * a).toFixed(3) + ')';
     ctx.fillRect(0, 0, this.w, this.h);
     var levels = root.BP.LEVELS;
-    var cards = this.menuLayout(levels.length);
+    var page = ui.menuPage || 0;
+    var cards = this.menuCards(page);
     ctx.globalAlpha = a;
-    for (var i = 0; i < cards.length; i++) {
-      var cd = cards[i];
+    for (var ci = 0; ci < cards.length; ci++) {
+      var cd = cards[ci], i = cd.i;
       var cleared = ui.cleared.indexOf(levels[i].id) >= 0;
       var current = ui.current === i;
       var lift = ui.pressedCard === i ? 0.95 : 1;
@@ -1260,11 +1511,12 @@
       ctx.beginPath(); rrect(ctx, 0, 0, cd.w, cd.h, rad, rad, rad, rad); ctx.stroke();
       // 面の番号は文字でなく「点の数」で表す（カードの下）
       // 5つずつのまとまりにして数えやすくする。1段に10まで（5つと5つの間を少しあける）。11面からは2段
-      var dots = i + 1, dr = Math.min(cd.w * 0.03, 9), dg = dr * 2.9, gg = dg * 0.7;
+      // 第5拡張：2ページ目は、ページの中で1から数える（どのページかは、下のページの丸と泉の色の点で分かる）
+      var dots = cd.k + 1, dr = Math.min(cd.w * 0.03, 9), dg = dr * 2.9, gg = dg * 0.7;
       for (var k = 0; k < dots; k++) {
         var row = Math.floor(k / 10), inRow = Math.min(10, dots - row * 10), kk = k - row * 10;
         var rowW = (inRow - 1) * dg + (inRow > 5 ? gg : 0), xk = kk * dg + (kk >= 5 ? gg : 0);
-        ctx.fillStyle = current ? '#ffd23a' : '#ffffff';
+        ctx.fillStyle = current ? '#ffd23a' : page > 0 ? ['#ffe27a', '#8cc8ff', '#ff9aa3'][Math.floor(k / 5) % 3] : '#ffffff';
         ctx.beginPath(); ctx.arc(cd.w / 2 - rowW / 2 + xk, cd.h + dr * 2.1 + row * dg, dr, 0, Math.PI * 2); ctx.fill();
       }
       if (cleared) {
@@ -1277,6 +1529,45 @@
         ctx.stroke();
       }
       ctx.restore();
+    }
+    // ページをめくる矢印と、いまのページの丸（2ページ目の丸は 黄・青・赤 の3色）
+    var arrows = this.menuArrows(page);
+    for (var ai = 0; ai < arrows.length; ai++) {
+      var ar = arrows[ai], pr = ui.pressedArrow === ar.dir ? 0.92 : 1, nudge = Math.sin(time * 4) * ar.r * 0.06 * ar.dir;
+      ctx.save();
+      ctx.translate(ar.x + nudge, ar.y); ctx.scale(pr, pr);
+      ctx.fillStyle = 'rgba(0,0,0,0.35)';
+      ctx.beginPath(); ctx.arc(3, 5, ar.r, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = 'rgba(150,176,214,0.9)';
+      ctx.beginPath(); ctx.arc(0, 0, ar.r, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#0c1925';
+      ctx.beginPath();
+      ctx.moveTo(ar.dir * ar.r * 0.45, 0); ctx.lineTo(-ar.dir * ar.r * 0.25, -ar.r * 0.45); ctx.lineTo(-ar.dir * ar.r * 0.25, ar.r * 0.45);
+      ctx.closePath(); ctx.fill();
+      ctx.restore();
+    }
+    var np = this.menuPages().length;
+    if (np > 1) {
+      var pr0 = Math.max(6, Math.min(this.w, this.h) * 0.012), py0 = this.h - pr0 * 3.2;
+      for (var pi = 0; pi < np; pi++) {
+        var px0 = this.w / 2 + (pi - (np - 1) / 2) * pr0 * 4;
+        if (pi === 0) {
+          ctx.fillStyle = pi === page ? '#ffd23a' : 'rgba(255,255,255,0.35)';
+          ctx.beginPath(); ctx.arc(px0, py0, pr0, 0, Math.PI * 2); ctx.fill();
+        } else {
+          var cols3 = ['#f4c51b', '#2f8df5', '#ec4d5a'];
+          ctx.globalAlpha = a * (pi === page ? 1 : 0.45);
+          for (var q = 0; q < 3; q++) {
+            ctx.fillStyle = cols3[q];
+            ctx.beginPath(); ctx.moveTo(px0, py0); ctx.arc(px0, py0, pr0, -Math.PI / 2 + q * Math.PI * 2 / 3, -Math.PI / 2 + (q + 1) * Math.PI * 2 / 3); ctx.closePath(); ctx.fill();
+          }
+          ctx.globalAlpha = a;
+        }
+        if (pi === page) {
+          ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.arc(px0, py0, pr0 + 3, 0, Math.PI * 2); ctx.stroke();
+        }
+      }
     }
     ctx.globalAlpha = 1;
   };

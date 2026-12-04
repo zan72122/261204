@@ -18,6 +18,11 @@
  *            第16面 キーボード：重さ2は風に押し戻される→流れてきた黄色と合体して重さ3で渡る→クリア
  *            第17面 本物のタッチ：黄色3つで板に乗る→青をタップ→黄色が重りとして残る→パネルを割ってクリア
  *            第18面 キーボード：風・重さスイッチ・シーソーの順に使ってクリア／面えらびの18枚目
+ *   第5拡張：第19面 キーボード：左の青い泉で青くなる（下から色がのぼる演出）→青と合体→パネルを割ってクリア
+ *            第23面 本物のタッチ：青い泉で青→となりの黄色3つをタップで乗り移り→クリア
+ *            第32面 キーボード：赤5つのままゴールへ行くと跳ね返される（ゴールの絵がふるえる）→2つはずして赤3つでクリア
+ *            第19〜34面 すべて：本物のゲームループ（描画・演出・ヒントこみ）に模範解答の操作を流して、クリアできる
+ *            面えらび：1ページ目に18枚、矢印で2ページ目へ→16枚。2ページ目の1枚目で第19面が開く
  * 実行: node block-puzzle/tests/browser.js   （playwright が require できる環境で）
  */
 'use strict';
@@ -78,7 +83,7 @@ const URL = 'file://' + path.resolve(__dirname, '../index.html');
   // ---- 面えらび・最初から ----
   await wait(2500);
   await touch('touchStart', 64, 64); await wait(60); await touch('touchEnd'); await wait(500);
-  const cards = await page.evaluate(() => BP.game.renderer.menuLayout(BP.LEVELS.length));
+  const cards = await page.evaluate(() => BP.game.renderer.menuCards(0));
   await touch('touchStart', cards[5].x + cards[5].w / 2, cards[5].y + cards[5].h / 2); await wait(80); await touch('touchEnd');
   await wait(900);
   report('menu -> pick level 6', (await st()).lvl === 6);
@@ -351,11 +356,177 @@ const URL = 'file://' + path.resolve(__dirname, '../index.html');
   // ---- 面えらび：18面ぶんのカード。第18面（横24）のカードをタップすると開く ----
   await open(1); await wait(800);
   await touch('touchStart', 64, 64); await wait(60); await touch('touchEnd'); await wait(700);
-  const cards18 = await page.evaluate(() => BP.game.renderer.menuLayout(BP.LEVELS.length));
+  const cards18 = await page.evaluate(() => BP.game.renderer.menuCards(0));
   const c18 = cards18[17];
   await touch('touchStart', c18.x + c18.w / 2, c18.y + c18.h / 2); await wait(60); await touch('touchEnd'); await wait(1200);
   const m = await st4();
   report('menu has 18 cards; tapping card 18 opens L18', cards18.length === 18 && m.lvl === 18);
+
+
+  // ===== 第5拡張：絵の具の泉 =====
+  const st5 = () => page.evaluate(() => { const g = BP.game, w = g.world; return { lvl: g.levelIndex + 1, state: w.state, x: +w.body.x.toFixed(2), y: +w.body.y.toFixed(2), n: w.body.pieces.length,
+    color: w.body.color, size: w.bodyRel().length, paints: w.stats.paints, breaks: w.stats.breaks, transfers: w.stats.transfers, bounces: w.stats.bounces,
+    wipe: !!g.fx.paintWipe, goalShake: g.fx.goalShake, refusing: !!w._refusing, matched: !!w.exitMatched, tgt: w.transferTargets().map(b => b.letter).join('') }; });
+  async function until5(fn, max = 10000) { const t0 = Date.now(); while (Date.now() - t0 < max) { const s = await st5(); if (fn(s)) return s; await wait(15); } throw new Error('timeout ' + JSON.stringify(await st5())); }
+
+  // ---- 第19面：キーボード。左の青い泉で青くなり（下から色がのぼる）、青2つと合体してパネルを割る ----
+  await open(19); held = null;
+  await wait(1200);
+  let p19 = null, ok19 = false;
+  try {
+    await hold('ArrowLeft');
+    p19 = await until5(s => s.color === 'blue' && s.wipe, 4000);
+    await wait(500);
+    await hold('ArrowRight');
+    ok19 = !!await until5(s => s.state === 'clear' || s.lvl !== 19, 8000);
+  } catch (e) { console.log('   ', e.message); }
+  await hold(null);
+  report('L19 standing on the blue fountain paints the body blue (the new colour rises from below)', !!p19 && p19.paints >= 1);
+  report('L19 blue merges with blue, breaks the panel -> clear', ok19);
+
+  // ---- 第23面：本物のタッチ。青い泉で青→となりの黄色3つをタップして乗り移る→そのままゴールへ ----
+  await open(23); held = null;
+  await wait(1200);
+  let t23 = null, ok23 = false;
+  try {
+    await L(600); await R(1200);
+    await holdUntil('ArrowRight', s => true);
+    const near = await until5(s => s.tgt.length > 0, 5000);
+    await hold(null); await wait(150);
+    await tapBlock(near.tgt[0]); await wait(400);
+    t23 = await st5();
+    await R(4000);
+    ok23 = !!await until5(s => s.state === 'clear' || s.lvl !== 23, 6000);
+  } catch (e) { console.log('   ', e.message); }
+  await hold(null);
+  report('L23 tap the yellow 3 next to the blue body: the will moves over', !!t23 && t23.transfers === 1 && t23.color === 'yellow' && t23.size === 3);
+  report('L23 the yellow 3 breaks the panel -> clear', ok23);
+
+  // ---- 第32面：キーボード。赤5つのままゴールに行くと入れない（跳ね返され、ゴールの絵がふるえる）→少しもどって2つはずすとクリア ----
+  await open(32); held = null;
+  await wait(1200);
+  let r32 = null, ok32 = false;
+  try {
+    await holdUntil('ArrowRight', s => s.n >= 3); await W(200); await J(); await R(1000); await R(1000);
+    await holdUntil('ArrowRight', s => s.n >= 4);
+    r32 = await until5(s => s.refusing || s.goalShake > 0, 5000);
+    // 少しもどって（ゴールの上ではずすと、はずれたブロックがゴールの上に乗ってしまう）、2つはずす
+    await L(350); await W(400);
+    const before = await st5();
+    await D(); await W(400); await D(); await W(400);
+    const after = await st5();
+    await R(2500);
+    ok32 = !!await until5(s => s.state === 'clear' || s.lvl !== 32, 5000) && before.size === 5 && after.size === 3 && after.color === 'red';
+  } catch (e) { console.log('   ', e.message); }
+  await hold(null);
+  report('L32 red 5 at the red-3 goal is refused (the goal sign shakes)', !!r32 && r32.size === 5 && r32.state === 'play');
+  report('L32 drop two -> red 3 exactly -> clear', ok32);
+
+  // ---- 第19〜34面：本物のゲームループ（描画・演出・ヒントこみ）に模範解答の操作を流す ----
+  // ゲームの update を 1/120 秒ずつ回し（＝エンジンの1歩ずつ）、入力だけを台本から差しこむ。描画は数歩ごとに行う
+  const SOL = `
+  (function () {
+    var R = function (t) { return { dir: 1, t: t }; }, Lf = function (t) { return { dir: -1, t: t }; }, J = function (d) { return { jump: true, dir: d || 0 }; }, W = function (t) { return { wait: t }; };
+    var D = { detach: true }, X = { transfer: true };
+    var until = function (dir, fn, max) { return { dir: dir, until: fn, max: max || 10 }; };
+    var bx = function (x) { return function (w) { return w.body.x >= x; }; };
+    var pcs = function (n) { return function (w) { return w.body.pieces.length >= n; }; };
+    var canT = function (w) { return w.transferTargets().length > 0; };
+    var isRed = function (w) { return w.body.color === 'red'; };
+    window.__SOL = {
+      19: [Lf(1.0), R(5)],
+      20: [Lf(1.0), R(8)],
+      21: [R(1.0), J(1), R(1.0), until(-1, pcs(1)), W(0.2), J(-1), Lf(3)],
+      22: [until(-1, pcs(1)), Lf(0.8), D, W(0.1), J(-1), Lf(0.3), W(0.25), J(-1), Lf(0.6), W(0.3), R(0.6), W(0.4), R(5)],
+      23: [Lf(0.6), R(1.2), until(1, canT), X, W(0.2), R(4)],
+      24: [R(0.1), J(1), R(0.3), W(0.6), until(1, pcs(1)), W(0.2), Lf(3.5), R(5)],
+      25: [R(1.2), W(0.3), R(2.5), W(0.3), Lf(4), R(5)],
+      26: [until(1, bx(4.0)), J(1), R(1.2), until(1, bx(12.5)), R(0.6), W(0.3), R(1.0), W(0.4), R(5)],
+      27: [until(1, pcs(1)), Lf(0.6), W(0.4), R(0.3), until(1, pcs(3)), until(1, bx(9.6)), D, W(0.3), J(1), R(4)],
+      28: [until(1, bx(10.0)), J(1), R(0.5), W(0.6), until(1, bx(17.3)), J(1), R(2)],
+      29: [until(1, pcs(2)), W(0.2), Lf(4), W(0.3), J(-1), Lf(0.4), W(0.5), J(-1), Lf(1.5)],
+      30: [until(1, pcs(1)), until(1, function (w) { return w.sw.active; }), W(0.3), X, W(0.2), J(1), R(0.4), W(0.3), R(4)],
+      31: [until(1, pcs(1)), until(1, function (w) { return w.blocks.some(function (B) { return B.letter === 's' && B.x >= 14.99; }); }), Lf(3), W(0.3), R(1.2), until(1, bx(12.6)), J(1), R(4)],
+      32: [until(1, pcs(3)), W(0.2), J(1), R(1), R(1), until(1, pcs(4)), W(0.2), D, W(0.3), D, W(0.3), R(2)],
+      33: [W(0.3), until(-1, isRed), until(1, pcs(2)), R(0.2), J(1), R(1.5), { until: function (w) { return w.seesaw.d < -0.99; }, max: 6 }, W(0.2), X, W(0.2),
+        until(1, bx(22)), J(1), R(0.7), { still: 0.4 }, R(2)],
+      34: [W(0.3), until(-1, isRed), until(1, pcs(2)), R(0.2), J(1), R(0.4), { dir: 0, until: canT, max: 4 }, X, W(0.2),
+        R(0.5), W(0.6), { until: function (w) { return w.sw.active; }, max: 6 }, until(1, pcs(1), 6), until(1, bx(19.3)), J(1), R(0.85), { still: 0.4 },
+        until(1, pcs(2), 3), W(0.2), J(1), R(0.5), { still: 0.4 }, until(1, function (w) { return w.stats.breaks > 0; }, 3), W(0.3),
+        until(1, bx(28.2), 2), J(1), R(0.4), { still: 0.5 }, R(1)]
+    };
+    // 台本の1歩ぶんの入力を返す（tests/sim.js と同じ意味）。一度きりの操作（跳ぶ・はずす・乗り移る）は1歩だけ
+    window.__drive = function (id) {
+      var g = BP.game, script = window.__SOL[id], up = Object.getPrototypeOf(g).update, k = 0, t0 = null, log = [];
+      var seen = { paintWipe: false, ripples: false };
+      g.update = function () {};   // 画面の毎フレームの更新を止め、ここから1歩ずつ回す
+      g.input.consume = (function (orig) {
+        return function () {
+          var base = orig(), w = g.world;
+          var out = { dir: 0, held: false, jump: false, detach: false, skip: false, transfer: false, flickDir: 0 };
+          if (w.state !== 'play') return out;
+          while (k < script.length) {
+            var st = script[k];
+            if (st.jump || st.detach || st.transfer) {
+              out.dir = st.dir || 0; out.held = !!st.dir; out.jump = !!st.jump; out.detach = !!st.detach; out.transfer = !!st.transfer;
+              k++; t0 = null; return out;
+            }
+            if (t0 === null) t0 = w.time;
+            if (st.until) {
+              if (st.until(w)) { k++; t0 = null; continue; }
+              if (w.time - t0 >= (st.max || 10)) { log.push('timeout at ' + k); k++; t0 = null; continue; }
+              out.dir = st.dir || 0; out.held = !!st.dir || !!st.held; return out;
+            }
+            if (w.time - t0 >= (st.t || st.wait || st.still || 0) - 1e-9) { k++; t0 = null; continue; }
+            out.dir = st.dir || 0; out.held = !!st.dir || !!st.still; return out;
+          }
+          void base;
+          return out;
+        };
+      })(g.input.consume.bind(g.input));
+      var steps = 0;
+      try {
+        while (steps < 120 * 60 && g.world.state !== 'clear') {
+          up.call(g, 1 / 120); steps++;
+          if (g.fx.paintWipe) seen.paintWipe = true;
+          if (g.fx.ripples.length) seen.ripples = true;
+          if (steps % 3 === 0) g.draw();
+        }
+        for (var i = 0; i < 30; i++) { up.call(g, 1 / 120); if (i % 3 === 0) g.draw(); }
+      } finally { delete g.update; }
+      var w = g.world;
+      return { cleared: w.state === 'clear' || g.levelIndex + 1 !== id, color: w.body.color, size: w.bodyRel().length, paints: w.stats.paints,
+        matched: !!w.exitMatched, log: log, seen: seen, steps: steps };
+    };
+  })();`;
+  const runSol = async lvl => { await open(lvl); await page.evaluate(SOL); return page.evaluate(id => window.__drive(id), lvl); };
+  for (let lvl = 19; lvl <= 34; lvl++) {
+    let r = null;
+    try { r = await runSol(lvl); } catch (e) { console.log('   L' + lvl + ' ' + e.message); }
+    const def = await page.evaluate(id => { const d = BP.LEVELS[id - 1]; return { exit: d.exit || null }; }, lvl);
+    const okExit = !def.exit || (r && r.matched);
+    report('L' + lvl + ' model solution clears in the real game loop (painted ' + (r ? r.paints : '-') + 'x, ' + (r ? r.color + ' ' + r.size : '-') + (def.exit ? ', goal condition met' : '') + ')',
+      !!r && r.cleared && r.paints >= 1 && r.seen.paintWipe && r.seen.ripples && okExit && r.log.length === 0);
+    if (r && r.log.length) console.log('    ' + r.log.join('; '));
+  }
+
+  // ---- 面えらび：1ページ目に18枚、右の矢印で2ページ目（16枚）。2ページ目の1枚目で第19面が開く ----
+  await open(1); await wait(800);
+  await touch('touchStart', 64, 64); await wait(60); await touch('touchEnd'); await wait(700);
+  const pg1 = await page.evaluate(() => ({ n: BP.game.renderer.menuCards(0).length, page: BP.game.ui.menuPage, ar: BP.game.renderer.menuArrows(0) }));
+  const arR = pg1.ar.find(a => a.dir === 1);
+  await touch('touchStart', arR.x, arR.y); await wait(60); await touch('touchEnd'); await wait(500);
+  const pg2 = await page.evaluate(() => ({ page: BP.game.ui.menuPage, cards: BP.game.renderer.menuCards(1) }));
+  const c19 = pg2.cards[0];
+  await touch('touchStart', c19.x + c19.w / 2, c19.y + c19.h / 2); await wait(60); await touch('touchEnd'); await wait(1200);
+  const m19 = await st5();
+  report('menu page 1 has 18 cards; the arrow turns to page 2 with 16 cards; its first card opens L19',
+    pg1.n === 18 && pg1.page === 0 && pg2.page === 1 && pg2.cards.length === 16 && c19.i === 18 && m19.lvl === 19);
+  // 第19面以降で面えらびを開くと、2ページ目から始まる
+  await touch('touchStart', 64, 64); await wait(60); await touch('touchEnd'); await wait(500);
+  const pg3 = await page.evaluate(() => BP.game.ui.menuPage);
+  await touch('touchStart', 64, 64); await wait(60); await touch('touchEnd'); await wait(300);
+  report('opening the menu on L19 starts at page 2', pg3 === 1);
 
   report('no console errors', errs.length === 0);
   if (errs.length) console.log(errs.join('\n'));
