@@ -206,19 +206,10 @@ export class Renderer {
     }
     if (set === 'park') drawRidge(far.trees, 1.3, rgb(mix([0.16, 0.26, 0.14], hz, 0.25 + p.haze.amt * 0.25)), 0.2 + pan * 4);
     if (set === 'street' || set === 'citynight') {
-      const base = night ? [0.12, 0.13, 0.2] : mix([0.42, 0.46, 0.52], sky1, 0.45 + p.haze.amt * 0.2);
-      for (const b of far.city) {
-        const x = ((b.x - pan * 3) % 1 + 1) % 1 * W * 1.2 - W * 0.1, w = b.w * W * 1.2, h = b.h * H * 0.16;
-        g.fillStyle = rgb(base.map(v => v * (0.85 + b.lit * 0.3)));
-        g.fillRect(x, Yh - h, w + 0.5, h + 2);
-        if (night) {
-          g.fillStyle = 'rgba(255,214,140,0.75)';
-          const rows = Math.floor(h / 6);
-          for (let r = 1; r < rows; r++) for (let c = 0; c < b.cols; c++) {
-            if (((r * 7 + c * 13 + Math.floor(b.lit * 100)) % 5) < 2) g.fillRect(x + (c + 0.3) * w / b.cols, Yh - h + r * 6, Math.max(1, w / b.cols * 0.4), 2);
-          }
-        }
-      }
+      const img = this.cityImg(night);
+      const dw = W * 1.25, dh = img.height * dw / img.width;
+      const off = ((-pan * 3 * dw) % dw + dw) % dw;
+      for (let x = off - dw; x < W; x += dw) g.drawImage(img, x, Yh - dh + 1, dw, dh);
     }
     if (set === 'underwater') {
       // 上からの光の筋
@@ -232,6 +223,64 @@ export class Renderer {
       }
       g.globalCompositeOperation = 'source-over';
     }
+  }
+  // まちなみ（2層・面の明暗・窓・空気遠近）を一度だけ絵にしておく
+  cityImg(night) {
+    const p = this.style.params, st = this.style;
+    const key = st.seed + '|' + night + '|' + p.sky[1].join() + p.haze.col.join() + p.sunDir;
+    if (this.cityC && this.cityKey === key) return this.cityC;
+    const w = 1536, h = 200, c = mkCanvas(w, h), g = ctx2(c);
+    const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+    const sky1 = p.sky[1], hz = p.haze.col;
+    const sunR = (p.sunDir || 0) >= 0;
+    const layers = night
+      ? [{ seed: st.seed + 40, hs: 0.6, col: [0.16, 0.17, 0.26], haze: 0.25 }, { seed: st.seed + 41, hs: 1, col: [0.09, 0.1, 0.16], haze: 0.05 }]
+      : [{ seed: st.seed + 40, hs: 0.62, col: mix([0.5, 0.54, 0.6], sky1, 0.62 + p.haze.amt * 0.2), haze: 0.4 },
+         { seed: st.seed + 41, hs: 1, col: mix([0.36, 0.38, 0.42], sky1, 0.32 + p.haze.amt * 0.2), haze: 0.15 }];
+    for (const L of layers) {
+      const R = rng(L.seed);
+      for (const b of skyline(L.seed)) {
+        const bw = b.w * w * 1.4, bh = (0.12 + b.h * 0.8) * h * L.hs, x = b.x * w * 1.0, y = h - bh;
+        const tone = 0.86 + b.lit * 0.24;
+        const base = L.col.map(v => v * tone);
+        // 正面と横の面
+        g.fillStyle = rgb(base); g.fillRect(x, y, bw, bh + 1);
+        const sw = bw * (0.18 + R() * 0.12);
+        g.fillStyle = rgb(base.map(v => v * (night ? 0.8 : 0.78)));
+        g.fillRect(sunR ? x + bw - sw : x, y, sw, bh + 1);
+        if (!night) {
+          const lg = g.createLinearGradient(0, y, 0, h);
+          lg.addColorStop(0, rgb(p.sunCol, 0.12)); lg.addColorStop(1, rgb(p.sunCol, 0));
+          g.fillStyle = lg; g.fillRect(sunR ? x : x + sw, y, bw - sw, bh);
+        }
+        // 屋上
+        if (b.lit > 0.75 && bh > h * 0.3) { g.fillStyle = rgb(base.map(v => v * 0.9)); g.fillRect(x + bw * 0.45, y - h * 0.06, Math.max(1, bw * 0.04), h * 0.06); }
+        else if (b.lit < 0.25 && bh > h * 0.25) { g.fillStyle = rgb(base); g.fillRect(x + bw * 0.2, y - bh * 0.12, bw * 0.55, bh * 0.12 + 1); }
+        // 窓
+        const fh = 4 + (L.hs < 1 ? 0 : 1), rows = Math.floor(bh / fh);
+        const cols = Math.max(2, Math.round(bw / 5));
+        for (let r = 1; r < rows; r++) {
+          if (night) {
+            for (let k = 0; k < cols; k++) {
+              if (R() < 0.34) {
+                g.fillStyle = R() < 0.8 ? 'rgba(255,212,140,0.85)' : 'rgba(200,230,255,0.75)';
+                g.fillRect(x + (k + 0.25) * bw / cols, y + r * fh + 1, Math.max(1, bw / cols * 0.5), fh * 0.45);
+              }
+            }
+          } else {
+            g.fillStyle = 'rgba(0,0,0,0.07)'; g.fillRect(x, y + r * fh, bw, 1.2);
+            if (R() < 0.15) { g.fillStyle = 'rgba(255,255,255,0.07)'; g.fillRect(x, y + r * fh + 1.2, bw, fh - 1.2); }
+          }
+        }
+      }
+      // 空気遠近：上ほど空にとける
+      const hg = g.createLinearGradient(0, h * (1 - L.hs), 0, h);
+      hg.addColorStop(0, rgb(night ? [0.1, 0.12, 0.2] : hz, L.haze * 0.6)); hg.addColorStop(1, rgb(night ? [0.15, 0.13, 0.18] : hz, L.haze + (night ? 0.1 : 0.25)));
+      g.globalCompositeOperation = 'source-atop'; g.fillStyle = hg; g.fillRect(0, 0, w, h);
+      g.globalCompositeOperation = 'source-over';
+    }
+    this.cityC = c; this.cityKey = key;
+    return c;
   }
   drawRoom(g) {
     const cam = this.cam, W = this.W, H = this.H, p = this.style.params;
@@ -287,12 +336,19 @@ export class Renderer {
       default: return { tex: 'paper', T: 3, multi: false };
     }
   }
-  drawFloor(g, opt) {
+  drawFloor(g0, opt) {
     const cam = this.cam, st = this.style, p = st.params, W = this.W, H = this.H;
     if (st.set === 'studio') return;
     const Yh = cam.Yh;
     if (Yh >= H) return;
     const bs = this.bs || this.dpr;
+    let g = g0;
+    if (opt.nearOnly) {
+      // 近くの床だけ別の絵にかいて、遠くに向かってうすくする
+      if (!this.nearC || this.nearC.width !== this.cv.width || this.nearC.height !== this.cv.height) { this.nearC = mkCanvas(this.cv.width, this.cv.height); this.nearG = ctx2(this.nearC); }
+      g = this.nearG; g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1;
+      g.clearRect(0, 0, this.nearC.width, this.nearC.height); g.setTransform(bs, 0, 0, bs, 0, 0);
+    }
     const fk = this.floorKind();
     const y0 = Math.max(0, Yh + 0.5);
     // 層：タイルの画面上の大きさで 2 つの層をまぜる
@@ -324,7 +380,7 @@ export class Renderer {
         const ym = (ya + yb) / 2;
         const z = cam.floorZ(ym);
         if (z > seaZ) continue;
-        if (opt.nearOnly && z > cam.Vh * 2.5) continue;
+        if (opt.nearOnly && z > cam.Vh * 3.4) continue;
         const k = cam.s * cam.D / (cam.D + z);
         const dYdz = -cam.eyeY * cam.s * cam.D / Math.pow(cam.D + z, 2);
         const a = k * L.T / tp, d = dYdz * L.T / tp;
@@ -339,7 +395,7 @@ export class Renderer {
     }
     g.globalAlpha = 1;
     // 海
-    if (fk.sea) {
+    if (fk.sea && !opt.nearOnly) {
       const Ys = cam.Y(0, seaZ);
       if (Ys > Yh) {
         const gr = g.createLinearGradient(0, Yh, 0, Ys);
@@ -380,6 +436,15 @@ export class Renderer {
     g.fillStyle = fg; g.fillRect(0, y0, W, fogH);
     if (this.style.set === 'underwater') {
       g.fillStyle = rgb(p.haze.col, 0.35); g.fillRect(0, y0, W, H - y0);
+    }
+    if (opt.nearOnly) {
+      const Ya = cam.Y(0, cam.Vh * 3.2), Yb = cam.Y(0, cam.Vh * 1.5);
+      g.globalCompositeOperation = 'destination-in';
+      const mg = g.createLinearGradient(0, Ya, 0, Math.max(Ya + 1, Yb));
+      mg.addColorStop(0, 'rgba(0,0,0,0)'); mg.addColorStop(1, 'rgba(0,0,0,1)');
+      g.fillStyle = mg; g.fillRect(0, 0, W, H);
+      g.globalCompositeOperation = 'source-over';
+      g0.drawImage(this.nearC, 0, 0, W, H);
     }
   }
   // 床の上の光（木もれ日・こうせん・光の筋）
@@ -463,6 +528,8 @@ export class Renderer {
     const iwp = G.iw * pxs;
     if (iwp < 0.6) return;
     if (X + iwp < -50 || X - iwp > this.W + 50) return;
+    const ihp = G.ih * pxs;
+    if (Y - ihp > this.H + 50 || Y + ihp < -50) return;
     const lit = e.lit || litSprite(it, this.style.L || { key: 'n' });
     let lv = pickMip(lit.levels, iwp * this.dpr * (e.blur ? 1 / (1 + e.blur) : 1));
     g.save();
@@ -674,6 +741,55 @@ export class Renderer {
     }
   }
 
+  // ---------- 虫めがね：小さすぎて見えない所を丸い窓で大きく ----------
+  // f = { x, y, z, Vh（窓に入る高さ m）, ents }
+  lens(g, scene, LX, LY, r, f, a = 1) {
+    if (a <= 0.01) return;
+    const main = this.cam, W = this.W, H = this.H;
+    const c2 = new Camera();
+    c2.W = W; c2.H = H; c2.eyeK = main.eyeK; c2.persp = main.persp; c2.eyeMin = Math.min(main.eyeMin, f.Vh * 0.05); c2.eyeAbs = null;
+    c2.s = 2 * r / f.Vh;
+    c2.cx = f.x - (LX - W / 2) / c2.s; c2.cy = f.y + (LY - H / 2) / c2.s;
+    if (f.eyeY != null) { c2.eyeAbs = f.eyeY; }
+    c2.update();
+    for (let it = 0; it < 3 && f.z; it++) {
+      const k = c2.k(f.z);
+      c2.cx += (c2.X(f.x, f.z) - LX) / (c2.s * k); c2.cy -= (c2.Y(f.y, f.z) - LY) / (c2.s * k); c2.update();
+    }
+    const rr = r * (0.6 + 0.4 * a);
+    g.save();
+    g.globalAlpha = 1;
+    // 窓のかげ
+    g.shadowColor = 'rgba(0,0,0,0.45)'; g.shadowBlur = 18; g.shadowOffsetY = 6;
+    g.fillStyle = 'rgba(20,20,20,1)'; g.beginPath(); g.arc(LX, LY, rr, 0, Math.PI * 2); g.fill();
+    g.shadowBlur = 0; g.shadowOffsetY = 0;
+    g.beginPath(); g.arc(LX, LY, rr, 0, Math.PI * 2); g.clip();
+    this.cam = c2;
+    const bs = this.bs; this.bs = this.dpr;
+    try {
+      this.drawBackdrop(g, false);
+      this.drawFloorLight(g);
+      const ents = (f.ents || scene.ents).filter(e => !e.hidden);
+      this.drawShadows(g, { ents });
+      if (f.under) f.under(g, this);
+      const list = ents.slice().sort((a2, b2) => (b2.z - a2.z) || ((a2.order || 0) - (b2.order || 0)));
+      for (const e of list) this.drawEnt(g, e);
+    } finally { this.cam = main; this.bs = bs; }
+    // ガラスのつや
+    const gl = g.createRadialGradient(LX - rr * 0.4, LY - rr * 0.5, rr * 0.05, LX, LY, rr);
+    gl.addColorStop(0, 'rgba(255,255,255,0.22)'); gl.addColorStop(0.5, 'rgba(255,255,255,0.03)'); gl.addColorStop(0.92, 'rgba(0,0,0,0)'); gl.addColorStop(1, 'rgba(0,0,0,0.25)');
+    g.fillStyle = gl; g.fillRect(LX - rr, LY - rr, rr * 2, rr * 2);
+    g.restore();
+    // ふち（金色の輪）
+    g.save();
+    g.globalAlpha = a;
+    g.lineWidth = Math.max(4, r * 0.06);
+    const ring = g.createLinearGradient(LX - rr, LY - rr, LX + rr, LY + rr);
+    ring.addColorStop(0, '#fff3c4'); ring.addColorStop(0.45, '#d9a640'); ring.addColorStop(1, '#7a5418');
+    g.strokeStyle = ring; g.beginPath(); g.arc(LX, LY, rr, 0, Math.PI * 2); g.stroke();
+    g.restore();
+  }
+
   // ---------- 仕上げ ----------
   post(g, scene) {
     const p = this.style.params, pp = p.post, W = this.W, H = this.H;
@@ -737,8 +853,9 @@ export class Renderer {
     // 経年：細いきず
     if (pp.scratches) {
       const R = rng(Math.floor(this.t * 8));
-      g.strokeStyle = 'rgba(255,246,220,0.18)'; g.lineWidth = 1;
-      for (let i = 0; i < 5; i++) { const x = R() * W; g.beginPath(); g.moveTo(x, 0); g.lineTo(x + (R() - 0.5) * 20, H); g.stroke(); }
+      g.strokeStyle = 'rgba(255,246,220,0.12)'; g.lineWidth = 1;
+      const nS = R() < 0.6 ? 0 : 1 + Math.floor(R() * 2);
+      for (let i = 0; i < nS; i++) { const x = R() * W; g.beginPath(); g.moveTo(x, 0); g.lineTo(x + (R() - 0.5) * 20, H); g.stroke(); }
     }
     // 粒子
     if (pp.grain > 0) {

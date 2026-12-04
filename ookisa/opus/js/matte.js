@@ -31,6 +31,16 @@ export function cleanImage(img, params = {}, maxSide = 1024) {
   cv.width = w; cv.height = h;
   const cx = cv.getContext('2d', { willReadFrequently: true });
   cx.drawImage(img, 0, 0, w, h);
+  if (params.feather) {
+    // 写真のふち（切りっぱなしの左右・下）をなじませる
+    const [fl, fr, fb] = params.feather;
+    cx.globalCompositeOperation = 'destination-out';
+    const grad = (x0, y0, x1, y1, rx, ry, rw, rh) => { const gr = cx.createLinearGradient(x0, y0, x1, y1); gr.addColorStop(0, 'rgba(0,0,0,1)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); cx.fillStyle = gr; cx.fillRect(rx, ry, rw, rh); };
+    if (fl) grad(0, 0, w * fl, 0, 0, 0, w * fl, h);
+    if (fr) grad(w, 0, w * (1 - fr), 0, w * (1 - fr), 0, w * fr, h);
+    if (fb) grad(0, h, 0, h * (1 - fb), 0, h * (1 - fb), w, h * fb);
+    cx.globalCompositeOperation = 'source-over';
+  }
   if (params.none) return finish(cv, cx, w, h, null, params.rowFrac ?? 0.03);
   const id = cx.getImageData(0, 0, w, h);
   const d = id.data;
@@ -98,8 +108,25 @@ export function cleanImage(img, params = {}, maxSide = 1024) {
       if (can[k]) { reg[k] = can[k]; q[qt++] = k; }
     }
   }
+  // 囲まれた穴（鉄骨のすきまの白など）：つながりに関係なく、範囲の中の白を消す
+  if (p.holes) {
+    const [hx0, hy0, hx1, hy1, ht, hs] = p.holes;
+    for (let y = Math.floor(hy0 * h); y < Math.min(h, Math.ceil(hy1 * h)); y++) {
+      for (let x = Math.floor(hx0 * w); x < Math.min(w, Math.ceil(hx1 * w)); x++) {
+        const i = y * w + x;
+        if (reg[i] || d[i * 4 + 3] < 8) continue;
+        if (mn[i] >= ht && sat[i] <= hs) reg[i] = 4;
+      }
+    }
+  }
   // 塗りつぶした所 → 影に変える
   for (let i = 0; i < N; i++) {
+    if (reg[i] === 4) {
+      const ht = p.holes[4];
+      const k = Math.min(1, Math.max(0, (mn[i] - ht) / 18));
+      d[i * 4 + 3] = d[i * 4 + 3] * (1 - k);
+      continue;
+    }
     const r = reg[i];
     if (r === 1 || r === 2) {
       const j = i * 4;
