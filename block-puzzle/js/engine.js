@@ -47,7 +47,9 @@
     PLATE_SPEED: 1.2,     // スイッチが沈む・戻る速さ（マス/秒）
     WIND_SPEED: 2.2,      // 風で流される速さ（マス/秒）。速すぎない
     WIND_AGAINST: 1.2,    // 軽い体が風に向かって歩くときの最高の速さ（風より遅いので、少しずつ流される）
-    STEP_SMALL: 0.4       // 重さの面だけ：この高さまでの小さな段差は歩いて乗りこえる（沈んだスイッチ・動く座席のふち）
+    STEP_SMALL: 0.4,      // 重さの面だけ：この高さまでの小さな段差は歩いて乗りこえる（沈んだスイッチ・動く座席のふち）
+    // 第5拡張（BRIEF5）：絵の具の泉
+    PAINT_OVERLAP: 0.3    // 泉に「乗っている」とみなす重なり幅（1マスでも乗れば身体まるごと塗り替わる）
   };
   CFG.JUMP_V = Math.sqrt(2 * CFG.G_UP * CFG.JUMP_HEIGHT);
 
@@ -74,13 +76,14 @@
   // 第4拡張： '<' シーソーの左の座席 / '>' 右の座席（つり合ったときの位置） / '^' シーソーの支点（固い）
   //           '_' 重さスイッチの板 / '|' 扉（スイッチが押されている間だけ開く）
   //           def.seesaw = { range }、def.switch = { need: 必要な重さ }、def.wind = [{ x0, y0, x1, y1, dir, min }]
+  // 第5拡張： def.paints = { 英大文字: '色' } の文字は「絵の具の泉」（床の一部で固い。上に乗ると、その色に塗り替わる）
   function parseLevel(def) {
     var rows = def.map;
     var H = rows.length, W = rows[0].length;
     var grid = new Uint8Array(W * H);
     var pieceCells = {};
     var panelCells = {}, moldCells = {};
-    var panL = [], panR = [], pivot = null, plate = [], gates = [];
+    var panL = [], panR = [], pivot = null, plate = [], gates = [], fountains = [];
     var spawn = null, goal = null;
     for (var y = 0; y < H; y++) {
       if (rows[y].length !== W) throw new Error('level ' + def.id + ': row ' + y + ' has width ' + rows[y].length + ' (expected ' + W + ')');
@@ -91,6 +94,7 @@
         else if (ch === 'G') goal = { x: x, y: y };
         else if (ch >= 'a' && ch <= 'z') (pieceCells[ch] = pieceCells[ch] || []).push([x, y]);
         else if (ch >= '1' && ch <= '9') { grid[y * W + x] = 2; (panelCells[ch] = panelCells[ch] || []).push([x, y]); }
+        else if (def.paints && def.paints[ch]) { grid[y * W + x] = 5; fountains.push({ x: x, y: y, color: def.paints[ch] }); }
         else if (ch >= 'A' && ch <= 'Z') (moldCells[ch] = moldCells[ch] || []).push([x, y]);
         else if (ch === '<') panL.push([x, y]);
         else if (ch === '>') panR.push([x, y]);
@@ -132,7 +136,8 @@
     if (gates.length && !plate.length) throw new Error('level ' + def.id + ': door needs a switch');
     return {
       W: W, H: H, grid: grid, blocks: blocks, spawn: spawn, goal: goal, heroColor: def.heroColor || 'yellow', panels: panels,
-      seesaw: panL.length ? { left: panL, right: panR, pivot: pivot } : null, plate: plate.length ? plate : null, gates: gates
+      seesaw: panL.length ? { left: panL, right: panR, pivot: pivot } : null, plate: plate.length ? plate : null, gates: gates,
+      fountains: fountains
     };
   }
 
@@ -256,7 +261,11 @@
     this.clearT = 0;
     this.finished = false;
     this._relCache = null;
-    this.stats = { merges: 0, detaches: 0, respawns: 0, jumps: 0, transfers: 0, pushes: 0, breaks: 0, bounces: 0, gates: 0 };
+    this.stats = { merges: 0, detaches: 0, respawns: 0, jumps: 0, transfers: 0, pushes: 0, breaks: 0, bounces: 0, gates: 0, paints: 0 };
+    // 第5拡張：絵の具の泉（マスの番号 → 色）
+    this.fountains = L.fountains;
+    this.paintAt = {};
+    for (var fi = 0; fi < L.fountains.length; fi++) this.paintAt[L.fountains[fi].y * L.W + L.fountains[fi].x] = L.fountains[fi].color;
     // 第4拡張：動く床（シーソーの座席・スイッチの板）、扉、風
     this.platforms = [];
     this.seesaw = null;
@@ -545,6 +554,7 @@
 
     this.stepBlocks(dt);
     this.updateArming();
+    if (this.fountains.length) this.checkPaint();
     this.checkMerges();
     this.checkPanels(input.dir && input.held ? input.dir : dir);
     this.checkGoal();
@@ -1276,6 +1286,50 @@
     this.emit('detach', { x: B.x + 0.5, y: B.y + 0.5, id: B.id });
     this.updateGrounded();
     return true;
+  };
+
+  /* ---------- 第5拡張：絵の具の泉（身体の色ぬりかえ） ---------- */
+  // このマスたちが乗っている泉の色（いちばん広く乗っている泉。乗っていなければ null）
+  World.prototype.paintUnder = function (cells) {
+    var best = null, bestOv = 0;
+    for (var i = 0; i < cells.length; i++) {
+      var bx = cells[i][0], by = cells[i][1] + 1, r = Math.round(by);
+      if (Math.abs(by - r) > CFG.TOUCH || r < 0 || r >= this.H) continue;
+      for (var c = Math.floor(bx); c <= Math.floor(bx) + 1; c++) {
+        var col = this.paintAt[r * this.W + c];
+        if (!col) continue;
+        var ov = Math.min(bx + 1, c + 1) - Math.max(bx, c);
+        if (ov >= CFG.PAINT_OVERLAP && ov > bestOv) { bestOv = ov; best = col; }
+      }
+    }
+    return best;
+  };
+
+  // 泉に乗っている身体・ブロックを塗り替える。身体はつながっているマスまるごと（いつも単色）
+  World.prototype.checkPaint = function () {
+    var b = this.body;
+    var c = this.paintUnder(this.bodyAbs());
+    if (c && c !== b.color) {
+      var from = b.color;
+      b.color = c;
+      for (var i = 0; i < b.pieces.length; i++) b.pieces[i].color = c;
+      this.stats.paints++;
+      var bb = this.bodyBounds();
+      this.emit('paint', { target: 'body', color: c, from: from, x: b.x + (bb.minx + bb.maxx + 1) / 2, y: b.y + bb.maxy + 1, cells: this.bodyAbs() });
+      // 違う色になったので、くっついていた「外した直後」のブロックとも、はなれれば合体できるようになる（決まりは今までどおり）
+    }
+    for (var k = 0; k < this.blocks.length; k++) {
+      var B = this.blocks[k];
+      var cb = this.paintUnder(this.blockAbs(B));
+      if (!cb || cb === B.color) continue;
+      var fromB = B.color;
+      B.color = cb;
+      (B.parts || []).forEach(function (p) { p.color = cb; });
+      this.stats.paints++;
+      var minx = Infinity, maxx = -Infinity, maxy = -Infinity;
+      B.cells.forEach(function (q) { minx = Math.min(minx, q[0]); maxx = Math.max(maxx, q[0]); maxy = Math.max(maxy, q[1]); });
+      this.emit('paint', { target: 'block', id: B.id, color: cb, from: fromB, x: B.x + (minx + maxx + 1) / 2, y: B.y + maxy + 1, cells: this.blockAbs(B) });
+    }
   };
 
   World.prototype.checkGoal = function () {
