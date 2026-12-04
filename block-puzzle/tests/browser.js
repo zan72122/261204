@@ -12,6 +12,12 @@
  *            最初からボタンで、割れたパネルが元に戻る
  *            第12面 本物のタッチ：となりの青をタップ→右へドラッグ→縦3でパネルが割れる→クリア
  *            第13面 キーボード：横2で1枚目→青に乗り移り→縦3で2枚目→クリア（1枚目は2枚目の型では割れない）
+ *   第4拡張：第14面 キーボード：青を左の座席へ押すとゆっくり傾く→ヒント→支点→上がった右の座席→クリア
+ *            第15面 本物のタッチ：体ごと板に乗ると扉が開く→ダブルタップ2回で重さ2を置く→扉を通ってクリア
+ *                   主人公1つでは扉は開かない／重い体の着地で画面が揺れる（重さのない第1面は揺れない）
+ *            第16面 キーボード：重さ2は風に押し戻される→流れてきた黄色と合体して重さ3で渡る→クリア
+ *            第17面 本物のタッチ：黄色3つで板に乗る→青をタップ→黄色が重りとして残る→パネルを割ってクリア
+ *            第18面 キーボード：風・重さスイッチ・シーソーの順に使ってクリア／面えらびの18枚目
  * 実行: node block-puzzle/tests/browser.js   （playwright が require できる環境で）
  */
 'use strict';
@@ -235,6 +241,121 @@ const URL = 'file://' + path.resolve(__dirname, '../index.html');
   await hold(null);
   report('L13 yellow 1x2 broke only panel 1 (panel 2 still there)', !!mid13 && mid13.broken === '1');
   report('L13 keyboard: transfer, 3 tall blue breaks panel 2 -> clear', ok13);
+
+  // ===== 第4拡張（BRIEF4）の新面：重さ（シーソー・重さスイッチ・風） =====
+  const st4 = () => page.evaluate(() => { const g = BP.game, w = g.world; return { lvl: g.levelIndex + 1, state: w.state, x: +w.body.x.toFixed(2), y: +w.body.y.toFixed(2), n: w.body.pieces.length,
+    color: w.body.color, grounded: w.body.grounded, resp: w.stats.respawns, d: w.seesaw ? w.seesaw.d : null, wl: w.seesaw ? w.seesaw.wl : null,
+    sw: w.sw ? w.sw.weight : null, on: w.sw ? w.sw.active : null, gate: w.gates.length ? !w.gates[0].solid : null, gateK: g.fx.gateK,
+    blown: w.body.blown, weight: w.bodyRel().length, shake: g.fx.shake, tgt: w.transferTargets().map(b => b.letter).join(''),
+    hint: g.fx.hint && g.fx.hint.alpha > 0.5 ? g.fx.hint.gesture : null }; });
+  async function until4(fn, max = 10000) { const t0 = Date.now(); while (Date.now() - t0 < max) { const s = await st4(); if (fn(s)) return s; await wait(15); } throw new Error('timeout ' + JSON.stringify(await st4())); }
+
+  // ---- 第14面：キーボード。青（重さ2）を左の座席へ押す→ゆっくり傾く→ヒント（上フリック）→支点→上がった右の座席→縦穴→クリア ----
+  await open(14); held = null;
+  await wait(1200);
+  let ok14 = false, mid14 = null, tilt14 = null, hint14 = null;
+  try {
+    await hold('ArrowRight');
+    mid14 = await until4(s => s.d > 0.3 && s.d < 1.6, 6000); // 傾いている途中（ゆっくり）
+    tilt14 = await until4(s => s.d > 1.99, 6000);
+    await W(0);
+    hint14 = await until4(s => s.hint === 'flick', 6000).catch(() => null);
+    await J(); await R(600); await W(300); await J(); await R(2000); await J(); await R(1500);
+    ok14 = !!await until4(s => s.state === 'clear' || s.lvl !== 14, 6000);
+  } catch (e) { console.log('   ', e.message); }
+  await hold(null);
+  report('L14 pushing blue (2) onto the left seat tilts the seesaw slowly, all the way', !!mid14 && !!tilt14 && tilt14.wl >= 2);
+  report('L14 when tilted, the hint shows "flick"', !!hint14);
+  report('L14 fulcrum -> raised right seat -> chimney -> clear', ok14);
+
+  // ---- 第15面：本物のタッチ。体ごと板に乗る→扉が開く→ダブルタップで2つ置く→ドラッグで扉を通ってクリア ----
+  await open(15); held = null;
+  await wait(1200);
+  cx = 600; cy = 700; await touch('touchStart', cx, cy); await moveTo(680, 700);
+  const p15 = await until4(s => s.x >= 8.3, 6000).catch(() => null);
+  await touch('touchEnd');
+  const o15 = await until4(s => s.on && s.gateK > 0.99, 4000).catch(() => null);
+  const h15 = await until4(s => s.hint === 'doubletap', 6000).catch(() => null);
+  const dtap = async () => { for (let i = 0; i < 2; i++) { await touch('touchStart', 700, 500); await wait(50); await touch('touchEnd'); await wait(90); } await wait(400); };
+  await dtap(); await dtap();
+  const l15 = await st4();
+  cx = 600; cy = 700; await touch('touchStart', cx, cy); await moveTo(680, 700);
+  const w15 = await until4(s => s.x >= 11, 6000).catch(() => null); // 主人公が板を降りたあと、板には重さ2が残っている
+  const c15 = await until4(s => s.state === 'clear' || s.lvl === 16, 8000).catch(() => null);
+  await touch('touchEnd');
+  report('L15 real touch: the whole body (3) on the plate opens the door (slides open)', !!p15 && !!o15 && o15.sw === 3);
+  report('L15 on the plate, the hint shows "double tap"', !!h15);
+  report('L15 double tap x2 leaves weight 2 on the plate, door stays open', l15.n === 0 && l15.on && l15.gate && !!w15 && w15.sw === 2 && w15.on && w15.gate);
+  report('L15 hero walks through the door -> clear', !!c15);
+
+  // ---- 第15面：主人公1つでは板が半分しか沈まず、扉は開かない／重い体の着地は画面が揺れる ----
+  await open(15); held = null;
+  await wait(1200);
+  await J(); const s15 = await until4(s => s.shake > 0.05, 3000).catch(() => null);
+  await D(); await wait(250); await D(); await wait(250);
+  await holdUntil('ArrowRight', s => s.x >= 8); await W(1200);
+  const a15 = await st4();
+  report('L15 heavy landing (3) shakes the screen', !!s15);
+  report('L15 hero alone (1 of 2) on the plate: door stays shut', a15.sw === 1 && !a15.on && a15.gate === false && a15.gateK < 0.01);
+  await open(1); await wait(1200);
+  await J(); await wait(900);
+  const s1 = await st4();
+  report('L1 (no weight rules) landing does not shake', s1.shake === 0);
+
+  // ---- 第16面：キーボード。重さ2では風に押し戻される→風上の黄色が流れてきて合体→重さ3で渡る→クリア ----
+  await open(16); held = null;
+  await wait(1200);
+  let b16 = null, ok16 = false;
+  try {
+    await hold('ArrowRight');
+    b16 = await until4(s => s.blown !== 0 && s.weight === 2, 6000);
+    ok16 = !!await until4(s => s.state === 'clear' || s.lvl !== 16, 12000);
+  } catch (e) { console.log('   ', e.message); }
+  await hold(null);
+  report('L16 weight 2 is blown back by the wind', !!b16 && b16.blown === -1);
+  report('L16 the blown yellow joins us; weight 3 walks through the wind -> clear', ok16);
+
+  // ---- 第17面：本物のタッチ。黄色3つで板に乗る（扉が開く）→青をタップ→段差を跳んで扉を通り、型どおりにパネルを割る→クリア ----
+  await open(17); held = null;
+  await wait(1200);
+  cx = 600; cy = 700; await touch('touchStart', cx, cy); await moveTo(680, 700);
+  const o17 = await until4(s => s.on && s.tgt.includes('c'), 6000).catch(() => null);
+  await touch('touchEnd'); await wait(200);
+  await tapBlock('c'); await wait(400);
+  const t17 = await st4();
+  let ok17 = false;
+  try { await J(); await R(500); await W(400); await R(6000); ok17 = !!await until4(s => s.state === 'clear' || s.lvl !== 17, 6000); } catch (e) { console.log('   ', e.message); }
+  await hold(null);
+  report('L17 yellow 3 on the plate opens the door; tap blue -> yellow stays as the weight', !!o17 && t17.color === 'blue' && t17.sw === 3 && t17.on);
+  report('L17 blue hops the bump, through the door, breaks the panel -> clear', ok17);
+
+  // ---- 第18面：キーボード。風で黄色2へ→板に置く（扉2つ開く）→右の座席で待つ→青が風で運ばれて左に落ちる→持ち上がる→クリア ----
+  await open(18); held = null;
+  await wait(1200);
+  let ok18 = false, m18 = null, lift18 = null;
+  try {
+    await L(2500);
+    await holdUntil('ArrowRight', s => s.x >= 7.2); m18 = await st4();
+    await W(300); await D(); await W(300);
+    await holdUntil('ArrowRight', s => s.x >= 15.9); await J(); await R(600);
+    await holdUntil('ArrowRight', s => s.x >= 21.99);
+    lift18 = await until4(s => s.d > 1.99, 12000);
+    await W(0); await J(); await W(300); await L(2000);
+    ok18 = !!await until4(s => s.state === 'clear' || s.lvl !== 18, 6000);
+  } catch (e) { console.log('   ', e.message); }
+  await hold(null);
+  report('L18 the wind carries the hero to yellow 2 (weight 3), it is left on the plate', !!m18 && m18.weight === 3);
+  report('L18 blue rides the upper wind onto the left seat and lifts the hero', !!lift18 && lift18.wl === 2 && lift18.on);
+  report('L18 chimney -> clear', ok18);
+
+  // ---- 面えらび：18面ぶんのカード。第18面（横24）のカードをタップすると開く ----
+  await open(1); await wait(800);
+  await touch('touchStart', 64, 64); await wait(60); await touch('touchEnd'); await wait(700);
+  const cards18 = await page.evaluate(() => BP.game.renderer.menuLayout(BP.LEVELS.length));
+  const c18 = cards18[17];
+  await touch('touchStart', c18.x + c18.w / 2, c18.y + c18.h / 2); await wait(60); await touch('touchEnd'); await wait(1200);
+  const m = await st4();
+  report('menu has 18 cards; tapping card 18 opens L18', cards18.length === 18 && m.lvl === 18);
 
   report('no console errors', errs.length === 0);
   if (errs.length) console.log(errs.join('\n'));
