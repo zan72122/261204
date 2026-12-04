@@ -73,9 +73,9 @@
   // 記号: '#' 壁 / '.' 空 / 'P' 主人公 / 'G' 緑ゴール / 英小文字 ブロック（同じ文字は同じブロック）
   // 第3拡張： 数字 '1'〜'9' 壁パネル（同じ数字は同じ1枚） / 英大文字（P・G 以外）型のマス（空きマスとして扱う）
   //           def.molds = { 型の文字: 'パネルの数字' } で、型とパネルを対にする
-  // 第4拡張： '<' シーソーの左の座席 / '>' 右の座席（つり合ったときの位置） / '^' シーソーの支点（固い）
+  // 第4拡張： '<' シーソーの左の座席 / '>' 右の座席（つり合ったときの位置。def.seesaw.start があれば、はじめの位置） / '^' シーソーの支点（固い）
   //           '_' 重さスイッチの板 / '|' 扉（スイッチが押されている間だけ開く）
-  //           def.seesaw = { range }、def.switch = { need: 必要な重さ }、def.wind = [{ x0, y0, x1, y1, dir, min }]
+  //           def.seesaw = { range, start }、def.switch = { need: 必要な重さ }、def.wind = [{ x0, y0, x1, y1, dir, min }]
   // 第5拡張： def.paints = { 英大文字: '色' } の文字は「絵の具の泉」（床の一部で固い。上に乗ると、その色に塗り替わる）
   //           def.exit = { size: マス数, color: '色', shape: '型の文字' }（ちょうど判定のゴール。書いた条件をすべて満たす体だけが入れる）
   //           shape の型の文字は、その形の体がゴールに触れるときにいる場所に置く（絵だけ。パネルは要らない）
@@ -290,6 +290,14 @@
       var pr = { kind: 'pan', side: 1, cells: L.seesaw.right, off: 0, ignoreGrid: false };
       this.seesaw = { left: pl, right: pr, pivot: L.seesaw.pivot, d: 0, v: 0, wl: 0, wr: 0,
         range: (this.def.seesaw && this.def.seesaw.range) || CFG.SEESAW_RANGE };
+      // 第5拡張：はじめの傾き（def.seesaw.start。正なら左の座席が下がった形から始まる）。決まりは変わらない。
+      // このときの地図の '<' '>' は、はじめの位置に描く（つり合ったときの位置は、そこから start だけずれたところ）
+      var s0 = (this.def.seesaw && this.def.seesaw.start) || 0;
+      if (s0) {
+        pl.cells = pl.cells.map(function (c) { return [c[0], c[1] - s0]; }); pl.off = s0;
+        pr.cells = pr.cells.map(function (c) { return [c[0], c[1] + s0]; }); pr.off = -s0;
+        this.seesaw.d = s0;
+      }
       this.platforms.push(pl, pr);
     }
     this.sw = null;

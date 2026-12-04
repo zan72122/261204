@@ -260,6 +260,8 @@
     // 第4拡張：スイッチが入っているとき／シーソーが左へいっぱいに傾いているとき
     if (h.switchOn !== undefined && !!(w.sw && w.sw.active) !== h.switchOn) return false;
     if (h.tilted && !(w.seesaw && w.seesaw.d > w.seesaw.range - 0.05)) return false;
+    // 第5拡張：シーソーが右へいっぱいに傾いているとき（右の座席が沈んでいる）
+    if (h.tiltRight && !(w.seesaw && w.seesaw.d < -w.seesaw.range + 0.05)) return false;
     if (h.minX !== undefined && w.body.x < h.minX) return false;
     if (h.when !== 'pieces' && h.maxX !== undefined && w.body.x > h.maxX) return false;
     if (h.block) {
