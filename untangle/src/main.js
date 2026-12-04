@@ -35,7 +35,9 @@ function resize() {
   composer.setPixelRatio(quality.dpr); composer.setSize(w, h); grade.uniforms.res.value.set(w, h);
   cam.aspect = w / h; cam.updateProjectionMatrix(); game.onResize(w, h);
 }
-addEventListener('resize', resize); addEventListener('orientationchange', () => setTimeout(resize, 200));
+// resizing clears the canvas, so it is only done at the start of a frame, right before drawing
+let wantResize = false; const requestResize = () => { wantResize = true; };
+addEventListener('resize', requestResize); addEventListener('orientationchange', () => setTimeout(requestResize, 200));
 resize();
 
 // input: one finger drives everything (extra fingers are ignored)
@@ -59,10 +61,11 @@ async function start() {
 }
 function loop(now) {
   requestAnimationFrame(loop);
+  if (wantResize) { wantResize = false; resize(); }
   let dt = (now - last) / 1000; last = now; if (dt > 0.1) dt = 0.1;
   game.update(dt);
   composer.render();
   // adaptive resolution: if frames stay slow, lower the pixel ratio a step
-  if (!Q.has('dpr')) { acc += dt; frames++; if (acc > 2.5) { const avg = acc / frames; if (avg > 1 / 45 && quality.dpr > quality.min) { slow++; if (slow >= 1) { quality.dpr = Math.max(quality.min, quality.dpr - 0.25); resize(); slow = 0; } } acc = 0; frames = 0; } }
+  if (!Q.has('dpr')) { acc += dt; frames++; if (acc > 2.5) { const avg = acc / frames; if (avg > 1 / 45 && quality.dpr > quality.min) { slow++; if (slow >= 1) { quality.dpr = Math.max(quality.min, quality.dpr - 0.25); requestResize(); slow = 0; } } acc = 0; frames = 0; } }
 }
 start().catch((e) => { console.error(e); window.__err = String(e && e.stack || e); });

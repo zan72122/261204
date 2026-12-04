@@ -13,6 +13,13 @@ import { Sound } from './audio.js';
 import { Director, fitShot } from './cam.js';
 
 const ease = (t) => t * t * (3 - 2 * t);
+const GARDEN_S = 2.3; // the rainbow plug is seen from further away, so it is drawn bigger
+// light moods: room morning -> golden garden -> starry night
+const MOOD = {
+  room: { sky: new THREE.Color('#aebdff'), gnd: new THREE.Color('#6f6070'), sun: new THREE.Color('#ffd9a0'), sunI: 9 },
+  gold: { sky: new THREE.Color('#ffe0bd'), gnd: new THREE.Color('#7a6a58'), sun: new THREE.Color('#ffc488'), sunI: 2.6, hemiI: 0.75, exp: 0.96 },
+  night: { sky: new THREE.Color('#93a9ff'), gnd: new THREE.Color('#3a3452'), sun: new THREE.Color('#a9b8ff'), sunI: 0.45, hemiI: 0.4, exp: 1.1 },
+};
 const SUNDIR = V(-0.44, -0.5, 1);
 const CAT_IDLE = V(-0.35, 0, 1.98);
 const DOOR = V(1.35, 0, -2.5);
@@ -21,7 +28,7 @@ const SHOTS = {
   introA: { pos: V(0.5, 0.62, 2.55), target: V(-0.45, 0.3, 0.55), fov: 40 },
   roomB: { pos: V(0.6, 5.3, 7.0), target: V(-0.1, 0.5, -0.1), fov: 40 },
   doorA: { pos: V(0.25, 0.45, -0.55), target: V(1.2, 2.0, -9.0), fov: 62 },
-  gardenB: { pos: V(2.9, 6.4, 0.6), target: V(1.2, 0.6, -6.4), fov: 44 },
+  gardenB: { pos: V(2.3, 6.0, -1.2), target: V(1.1, 0.5, -6.4), fov: 46 },
   finaleA: { pos: V(0.35, 0.55, -2.85), target: V(1.2, 3.5, -10.2), fov: 70 },
   freeB: { pos: V(7.2, 7.8, 9.8), target: V(0.7, 3.0, -5.2), fov: 46 },
 };
@@ -77,7 +84,7 @@ export class Game {
     for (const c of Object.values(this.cables)) c.rope.render();
     this.cat.group.position.copy(CATSPOT); this.cat.heading = 0.35; this.cat.group.rotation.y = 0.35; this.cat.setPose('bat', 0.01);
     this.sound.setLayer('birds', true);
-    const auto = +this.Q.get('auto') || 0; const sceneQ = this.Q.get('scene');
+    const sceneQ = this.Q.get('scene'); const auto = sceneQ ? 5 : (+this.Q.get('auto') || 0);
     if (this.Q.has('fast') || auto || sceneQ) { this.startPlay(true); for (let i = 0; i < auto; i++) this.connect(this.cables[ORDER[i]], true); if (sceneQ === 'garden') this.toGarden(true); if (sceneQ === 'free') { this.toGarden(true); this.finale(true); } }
     else this.intro();
   }
@@ -111,7 +118,7 @@ export class Game {
     this.w = w; this.h = h; const asp = w / h; this.spark && this.spark.setScale(h * (this.S.quality.dpr || 1));
     const roomPts = []; for (const x of [-3.12, 3.12]) for (const z of [-2.62, 2.5]) { roomPts.push(V(x, 0, z)); roomPts.push(V(x, 2.6, z)); }
     const freePts = [...roomPts, V(TREE.x - 4, 0, TREE.z), V(TREE.x + 4, 0, TREE.z), V(TREE.x, 8.6, TREE.z), V(TREE.x - 3.5, 6.5, TREE.z), V(TREE.x + 3.5, 6.5, TREE.z)];
-    const gardenPts = [V(-0.6, 0, -3.0), V(3.2, 0, -3.0), V(-0.4, 0, -8.9), V(2.9, 0, -8.9), V(1.2, 2.2, -9.0)];
+    const gardenPts = [V(-0.2, 0, -3.3), V(2.6, 0, -3.3), V(-0.5, 0, -8.5), V(2.8, 0, -8.5), V(1.4, 1.5, -9.6)];
     this.shots = { ...SHOTS, roomB: fitShot(SHOTS.roomB, roomPts, asp, 0.025), freeB: fitShot(SHOTS.freeB, freePts, asp, 0.03), gardenB: fitShot(SHOTS.gardenB, gardenPts, asp, 0.04) };
     if (this.curShot && !this.dir.moving && this.shots[this.curShot]) this.dir.set(this.shots[this.curShot]);
   }
@@ -189,12 +196,16 @@ export class Game {
     const p = this.power; const S = this.S; const g = this.garK ?? 0; // g: 0 room only, 1 garden revealed
     if (this.powerT >= 0) { this.powerT += dt; this.strip.u.uFront.value = this.powerT * 4.2; this.strip.u.uBase.value = Math.min(1, this.powerT * 0.8) * 0.55; }
     this.strip.u.uT.value = this.t;
-    this.hemi.intensity = 0.52 + 0.2 * p + 0.3 * g; this.fill.intensity = 0.7 + 0.5 * p;
-    S.renderer.toneMappingExposure = 0.98 + 0.04 * p + (this.expAdd || 0);
+    const n = this.nightK || 0; const A = MOOD.room, B = MOOD.gold, N = MOOD.night;
+    this.hemi.color.copy(A.sky).lerp(B.sky, g).lerp(N.sky, n); this.hemi.groundColor.copy(A.gnd).lerp(B.gnd, g).lerp(N.gnd, n);
+    this.hemi.intensity = lerp(lerp(0.52 + 0.2 * p, B.hemiI, g), N.hemiI, n); this.fill.intensity = (0.7 + 0.5 * p) * (1 - 0.5 * n);
+    this.sun.color.copy(A.sun).lerp(B.sun, g).lerp(N.sun, n); this.sun.intensity = lerp(lerp(A.sunI, B.sunI, g), N.sunI, n);
+    S.renderer.toneMappingExposure = lerp(lerp(0.98 + 0.04 * p, B.exp, g), N.exp, n) + (this.expAdd || 0);
     this.curtains.mat.emissiveIntensity = (0.55 + 0.15 * p) * (1 - (this.curtains.k || 0) * 0.6);
     this.flash = Math.max(0, this.flash - dt * 1.2); S.bloom.strength = 0.5 + this.flash * 0.6 + (this.bloomAdd || 0);
     if (this.skyMix.from) { const m = this.skyMix; m.k = Math.min(1, m.k + dt / m.dur); this.sky.mix(m.from, m.to, ease(m.k)); this.fog.color.copy(this.sky.horizon()); if (m.k >= 1) this.skyMix.from = null; }
   }
+  nightTo(v, dur) { const a = this.nightK || 0, t0 = this.t; const st = () => { const k = clamp((this.t - t0) / dur, 0, 1); this.nightK = lerp(a, v, ease(k)); if (k < 1) this.after(1 / 30).then(st); }; st(); }
   skyTo(name, dur) { const cur = this.skyName || 'void'; this.skyMix = { from: cur, to: name, k: 0, dur }; this.skyName = name; }
   // ---------------------------------------------------------------- plugs & outlets
   posePlug(c, dt = 0) {
@@ -237,15 +248,17 @@ export class Game {
     if (best && bd > rad) { // maybe the finger is on the cable itself: take that cable's plug
       const hits = this.rayAt(pt).intersectObjects(cands.map(c => c.rope.mesh), false); best = hits.length ? cands.find(c => c.rope.mesh === hits[0].object) : null;
     }
+    if (best && best.state === 'connected') { this.pending = { c: best, x: pt.x, y: pt.y, pt }; return; }
     if (best) return this.grab(best, pt);
     this.tapWorld(pt);
   }
-  move(pt) { if (this.hold) { this.hold.pt = pt; return; } if (this.orbitDrag) { const d = this.orbitDrag; this.dir.orbit.vy = -(pt.x - d.x) / this.w * 3 / 0.016 * 0.2; this.dir.orbit.vp = (pt.y - d.y) / this.h * 1.5 / 0.016 * 0.2; d.x = pt.x; d.y = pt.y; } }
-  up(pt) { if (this.hold) this.release(); this.orbitDrag = null; }
+  move(pt) { if (this.pending) { const P = this.pending; if (Math.hypot(pt.x - P.x, pt.y - P.y) > 28) { this.pending = null; this.grab(P.c, pt); } return; }
+    if (this.hold) { this.hold.pt = pt; return; } if (this.orbitDrag) { const d = this.orbitDrag; this.dir.orbit.vy = -(pt.x - d.x) / this.w * 3 / 0.016 * 0.2; this.dir.orbit.vp = (pt.y - d.y) / this.h * 1.5 / 0.016 * 0.2; d.x = pt.x; d.y = pt.y; } }
+  up(pt) { if (this.pending) { const P = this.pending; this.pending = null; this.tapWorld(P.pt); this.orbitDrag = null; return; } if (this.hold) this.release(); this.orbitDrag = null; }
   grab(c, pt) {
     if (c.state === 'catpush') { this.catPush = null; this.cat.pushing = 0; this.cat.setPose('sit'); this.catBusy = false; ++this.catTok; }
     if (c.state === 'connected' && c.k === 'tree') this.unplugTree();
-    c.state = 'held'; c.plug.scale.setScalar(PLUG_S); const r = c.rope; r.wake(); r.endPin = r.end.clone(); c.backPos = r.end.clone(); c.grip = c.plug.position.clone();
+    c.state = 'held'; c.plug.scale.setScalar(c.k === 'tree' ? GARDEN_S : PLUG_S); const r = c.rope; r.wake(); r.endPin = r.end.clone(); c.backPos = r.end.clone(); c.grip = c.plug.position.clone();
     this.hold = { c, pt, level: -1, wrongCD: 0, t0: this.t }; this.sound.pick(); this.sound.humSet(true, 0);
     if (this.cat && !this.catBusy) this.cat.look = c.grip;
     this.spark.emit(c.plug.position, { color: KINDS[c.k].col, n: 6, speed: 0.6, size: 0.1, life: 0.6 });
@@ -264,7 +277,7 @@ export class Game {
     // plug direction: continues the cable, turns towards the outlet when near
     const r = c.rope; const prev = r.point(r.n - 3); const along = c.grip.clone().sub(prev); along.y = 0; if (along.lengthSq() < 1e-6) along.copy(c.dir);
     along.normalize(); const nearK = clamp(1 - (d - 0.2) / 1.2, 0, 1); const want = along.lerp(c.info.face.clone().negate(), nearK).normalize(); want.y -= 0.15 * (1 - nearK); c.dir.lerp(want.normalize(), Math.min(1, dt * 10)).normalize();
-    c.backPos.copy(c.grip).addScaledVector(c.dir, -0.12 * PLUG_S); r.endPin.copy(c.backPos); r.wake();
+    c.backPos.copy(c.grip).addScaledVector(c.dir, -0.12 * c.plug.scale.x); r.endPin.copy(c.backPos); r.wake();
     if (d < 0.42) this.connect(c);
   }
   release() {
@@ -401,7 +414,7 @@ export class Game {
     const sunGold = V(0.3, -0.36, 1);
     if (instant) {
       G.group.scale.setScalar(1); this.curtains.set(1); this.door.set(1); this.beamK = 0; this.garK = 1; this.skyTo('twilight', 0.01); this.sky.setStars(0.4); this.garden.lanterns.set(1);
-      aimSun(this.sun, sunGold, V(0.8, 0, -5), 13); this.sun.color.set('#ffc488'); this.sun.intensity = 2.2; this.fog.near = 30; this.fog.far = 110;
+      aimSun(this.sun, sunGold, V(0.8, 0, -5), 13); this.nightK = 0.3; this.fog.near = 30; this.fog.far = 110;
       this.rainbow.grow = null; this.rainbow.rope.drawFrac = 1; this.rainbow.rope.render(); cat.sleep = false; cat.setEyes('open'); cat.setPose('sit', 0.01); cat.group.position.set(0.5, 0, -5.4); cat.faceTo(TREE); cat.group.rotation.y = cat.heading; cat.look = TREE.clone().add(V(0, 3, 0));
       this.phase = 'garden'; this.shot('gardenB', 0); this.catBusy = false; this.sound.setLayer('birds', false); return;
     }
@@ -409,7 +422,7 @@ export class Game {
     for (let i = 0; i < 3; i++) { const b = this.M.fan.blow(); this.papers.blow(b.o, b.d, 1, 4); }
     this.spark.emit(gi.center, { color: KINDS.tree.col, n: 40, speed: 1.6, size: 0.16, life: 1.4 });
     const t0 = this.t; const anim = () => { const k = clamp((this.t - t0) / 3.0, 0, 1); G.group.scale.setScalar(Math.max(0.001, Math.min(1, k * 3) * (1 + 0.15 * Math.sin(Math.min(1, k * 3) * Math.PI)))); this.curtains.set(ease(clamp((k - 0.15) / 0.6, 0, 1))); this.door.set(ease(clamp((k - 0.35) / 0.65, 0, 1))); this.beamK = 1 - k; this.garK = k; this.fog.near = lerp(12, 30, k); this.fog.far = lerp(14, 110, k); if (k < 1) this.after(1 / 60).then(anim); }; anim();
-    this.skyTo('golden', 2.5); aimSun(this.sun, sunGold, V(0.8, 0, -5), 13); this.sun.color.set('#ffc488'); this.sun.intensity = 3.0; this.sound.setLayer('birds', false);
+    this.skyTo('golden', 2.5); aimSun(this.sun, sunGold, V(0.8, 0, -5), 13); this.sound.setLayer('birds', false);
     // cat leaves the kotatsu and goes to the door
     cat.sleep = false; cat.setEyes('open'); if (cat.pos.z > 1.4 && cat.pos.x > 1.2) cat.group.position.set(1.72, 0, 2.1);
     // (the camera only drops to the cat's eye level once the cat sits at the door, so it never walks through the shot)
@@ -418,11 +431,11 @@ export class Game {
     this.shot('doorA', 2.6);
     await this.after(2.8);
     // the rainbow cord crawls out into the garden
-    this.sound.whoosh(); this.skyTo('twilight', 7); this.rainbow.grow = { k: 0, dur: 3.8, done: null };
+    this.sound.whoosh(); this.skyTo('twilight', 7); this.nightTo(0.3, 7); this.rainbow.grow = { k: 0, dur: 3.8, done: null };
     const tLan = this.t; const lan = () => { const k = clamp((this.t - tLan) / 5, 0, 1); this.garden.lanterns.set(k); this.sky.setStars(k * 0.45); if (k < 1) this.after(1 / 30).then(lan); }; this.after(2).then(lan);
     this.after(1.2).then(() => { cat.setPose('stand'); cat.walkPath([V(1.2, 0, -3.2), V(0.5, 0, -4.6), V(0.5, 0, -5.4)], 0.8).then(() => { cat.faceTo(TREE); cat.setPose('sit'); cat.look = this.tree.socket.pos.clone(); }); });
     await this.after(4.0);
-    this.shot('gardenB', 3.0, { arc: 1.0 }); this.sun.intensity = 2.2;
+    this.shot('gardenB', 3.0, { arc: 1.0 });
     await this.after(3.0);
     this.phase = 'garden'; this.catBusy = false; this.rainbow.hint = 1;
     this.rainbow.plug.userData.inner && (this.rainbow.hop = 0.5);
@@ -437,10 +450,11 @@ export class Game {
     const tex = TEX.rainbow().clone(); tex.needsUpdate = true; tex.wrapS = THREE.RepeatWrapping;
     const pts = [gi.back.clone(), gi.back.clone().add(gi.face.clone().multiplyScalar(0.16)), V(gi.center.x - 0.15, R, -1.95), V(2.0, R, -2.2), V(1.35, R, -2.42), V(1.3, R, -3.2), V(0.3, R, -3.9), V(-0.2, R, -4.9), V(0.6, R, -5.6), V(2.0, R, -5.4), V(2.5, R, -6.1), V(1.75, R, -6.6)];
     const mt = cableMat('#ffffff', { map: tex, rainbow: true }); const W = this.gardenWorld;
-    const rope = new Rope(pts, { radius: 0.058, material: mt, world: W, seg: 0.09 }); tex.repeat.set(rope.length * 2.2, 1); mt.userData.u.uLen.value = rope.length; mt.userData.u.uDir.value = -1;
-    rope.endLift = 0.07; rope.drawFrac = 0; this.scene.add(rope.mesh); rope.render();
-    const p = makePlug('tree', { map: tex }); this.scene.add(p);
-    const p0 = makePlug('tree', { map: tex, scale: CONN_S }); orientPlug(p0, gi.back.clone(), gi.face.clone().negate()); this.scene.add(p0); p0.userData.setGlow(1);
+    const rope = new Rope(pts, { radius: 0.058, material: mt, world: W, seg: 0.09 }); tex.repeat.set(rope.length * 0.35, 1); mt.userData.u.uLen.value = rope.length; mt.userData.u.uDir.value = -1;
+    rope.endLift = 0.1; rope.drawFrac = 0; this.scene.add(rope.mesh); rope.render();
+    const ptex = TEX.rainbow().clone(); ptex.needsUpdate = true; ptex.wrapS = THREE.RepeatWrapping; ptex.repeat.set(0.16, 1);
+    const p = makePlug('tree', { map: ptex, scale: GARDEN_S }); this.scene.add(p);
+    const p0 = makePlug('tree', { map: ptex, scale: CONN_S }); orientPlug(p0, gi.back.clone(), gi.face.clone().negate()); this.scene.add(p0); p0.userData.setGlow(1);
     const s = this.tree.socket; const faceFlat = s.n.clone().setY(0).normalize();
     const info = { center: s.pos.clone(), face: s.n.clone(), faceFlat, back: s.pos.clone().add(s.n.clone().multiplyScalar(0.047 * 1.45 + PLUG_BODY * CONN_S - 0.012)), approach: s.pos.clone().add(faceFlat.clone().multiplyScalar(0.6)).setY(LIFT) };
     const c = { k: 'tree', rope, plug: p, mat: mt, outlet: s.group, info, glow: this.treeGlow, badge: this.treeBadge, state: 'loose', dir: V(0, 0, -1), hint: 0, emph: 0, prox: 0, wrongFlash: 0, lit: 0, hop: 0, lift: 0, cGlow: 0.5 };
@@ -462,19 +476,19 @@ export class Game {
     if (this.phase === 'garden') this.finale(false); else if (this.phase === 'free') { /* re-plug in free play */ }
   }
   snapRopeEnd(c, k = 1) { const r = c.rope; const n = r.n; const back = c.info.back; const d = c.info.face.clone().negate();
-    const cur = r.end; const b = cur.clone().lerp(back, k); c.plug.scale.setScalar(lerp(PLUG_S, CONN_S, k)); orientPlug(c.plug, b, c.dir.clone().lerp(d, k).normalize());
+    const cur = r.end; const b = cur.clone().lerp(back, k); c.plug.scale.setScalar(lerp(GARDEN_S, CONN_S, k)); orientPlug(c.plug, b, c.dir.clone().lerp(d, k).normalize());
     // pull the last few particles smoothly towards the plug
     const m = Math.min(8, n - 1); const anchor = r.point(n - 1 - m); for (let i = 1; i <= m; i++) { const f = i / m; const idx = n - 1 - m + i; const target = anchor.clone().lerp(b.clone().addScaledVector(c.info.face, 0.0), f); target.y = lerp(anchor.y, b.y, f * f); const cp = r.point(idx); cp.lerp(target, k); r.p.set([cp.x, cp.y, cp.z], idx * 3); }
     c.dirty = true; }
   lightTree(instant) {
     this.sound.setLayer('tree', true);
     if (instant) { this.tree.set(1, this.t); this.treeL1.intensity = 9; this.treeL2.intensity = 4; this.fairyK = 1; return; }
-    this.sound.wake('tree'); this.flash = 1.6; this.bloomAdd = 0.35; this.after(2.5).then(() => this.bloomAdd = 0.12);
+    this.sound.wake('tree'); this.flash = 0.9; this.bloomAdd = 0.2; this.after(2.5).then(() => this.bloomAdd = 0.08);
     const t0 = this.t; const anim = () => { const k = clamp((this.t - t0) / 0.35, 0, 1); this.tree.set(ease(k), this.t); this.treeL1.intensity = 9 * k; this.treeL2.intensity = 4 * k; if (k < 1) this.after(1 / 60).then(anim); }; anim();
     const T = TREE.clone(); this.treeL1.position.copy(T).add(V(0, 3.6, 5.5)); this.treeL2.position.copy(T).add(V(-3.4, 5.5, 1.2));
     for (let i = 0; i < 6; i++) this.after(i * 0.15).then(() => { const a = Math.random() * 6.28; this.spark.emit(T.clone().add(V(Math.cos(a) * 2.5, 3.5 + Math.random() * 3, Math.sin(a) * 2 + 1)), { color: ['#fff2b0', '#ffd0e8', '#d0f0ff', '#c8ffb0'][i % 4], n: 30, speed: 2.2, size: 0.3, life: 1.8, grav: -0.2 }); });
     this.fairyK = 0; this.fairyWave = 0; const tf = this.t; const fa = () => { const k = clamp((this.t - tf) / 2.5, 0, 1); this.fairyK = k; if (k < 1) this.after(1 / 30).then(fa); else this.fairyWave = 1; }; this.after(0.4).then(fa);
-    this.skyTo('night', 3); const ts = this.t; const st = () => { const k = clamp((this.t - ts) / 3, 0, 1); this.sky.setStars(0.45 + 0.55 * k); if (k < 1) this.after(1 / 30).then(st); }; st();
+    this.skyTo('night', 3); this.nightTo(1, 3); const ts = this.t; const st = () => { const k = clamp((this.t - ts) / 3, 0, 1); this.sky.setStars(0.45 + 0.55 * k); if (k < 1) this.after(1 / 30).then(st); }; st();
     this.family.forEach(p => { p.lookUp = 1; }); this.family[2].wave(4);
     if (this.cat) { this.cat.setPose('lookup', 0.5); this.cat.setEyes('happy'); this.after(2).then(() => this.cat.setEyes('open')); }
   }
@@ -489,7 +503,7 @@ export class Game {
     this.family.forEach((p, i) => { p.group.visible = true; });
     if (instant) {
       this.family.forEach((p, i) => { p.group.position.copy(spots[i]); p.group.rotation.y = Math.atan2(look.x - spots[i].x, look.z - spots[i].z); p.lookUp = 1; });
-      this.connectTree(this.rainbow, true); this.lightTree(true); this.skyTo('night', 0.01); this.sky.setStars(1); cat.group.position.set(0.9, 0, -6.45); cat.faceTo(look); cat.group.rotation.y = cat.heading; cat.setPose('lookup', 0.01);
+      this.connectTree(this.rainbow, true); this.lightTree(true); this.skyTo('night', 0.01); this.nightK = 1; this.sky.setStars(1); cat.group.position.set(0.9, 0, -6.45); cat.faceTo(look); cat.group.rotation.y = cat.heading; cat.setPose('lookup', 0.01);
       this.phase = 'free'; this.shot('freeB', 0); return;
     }
     this.family.forEach((p, i) => { p.group.position.set(1.0 + i * 0.4, 0, -2.9); p.group.rotation.y = Math.PI; this.after(0.2 + i * 0.35).then(() => p.walkTo(spots[i], 1.1).then(() => { p.group.rotation.y = Math.atan2(look.x - spots[i].x, look.z - spots[i].z); })); });
