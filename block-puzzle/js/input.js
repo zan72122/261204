@@ -1,7 +1,8 @@
 /*
  * 一本指の操作（本命）＋キーボード（PC確認用の補助）。
  *   左右ドラッグ＝移動 / 上フリック＝ジャンプ / ダブルタップ＝最後のブロックを外す
- *   ←→ 移動 / ↑・スペース ジャンプ / ↓・X 外す / R 最初から / M・Esc 面えらび
+ *   となりの違う色のブロックをタップ＝乗り移り（拡張）
+ *   ←→ 移動 / ↑・スペース ジャンプ / ↓・X 外す / E・Enter 乗り移り / R 最初から / M・Esc 面えらび
  */
 (function (root) {
   'use strict';
@@ -27,8 +28,9 @@
     this.flickDrift = 0;
     this.flickArmed = true;
     this.keys = {};
-    this.edges = { jump: false, detach: false, skip: false, flickDir: 0 };
+    this.edges = { jump: false, detach: false, skip: false, flickDir: 0, transfer: false };
     this.lastTap = null;
+    this.transferTapT = -1e9; // 乗り移ったタップの時刻（直後のタップはダブルタップにも乗り移りにもしない）
     this.lastPoint = null;
     this.lastDirReported = 0;
     this.other = null;
@@ -64,7 +66,7 @@
   Input.prototype.reset = function () {
     this.pid = null; this.touchHeld = false; this.touchDir = 0; this.samples = []; this.flickDrift = 0;
     this.other = null; this.ui = null; this.lastTap = null;
-    this.edges.jump = false; this.edges.detach = false; this.edges.skip = false; this.edges.flickDir = 0;
+    this.edges.jump = false; this.edges.detach = false; this.edges.skip = false; this.edges.flickDir = 0; this.edges.transfer = false;
   };
 
   Input.prototype.down = function (e) {
@@ -180,13 +182,20 @@
       var dur = t - this.start.t;
       if (dur < TAP_MS && this.maxMove < TAP_MOVE) {
         var lt = this.lastTap;
-        if (lt && t - lt.t < DOUBLE_MS && Math.hypot(p.x - lt.x, p.y - lt.y) < DOUBLE_DIST) {
+        if (t - this.transferTapT < DOUBLE_MS) {
+          // 乗り移った直後のもう一回のタップ（ダブルタップのつもり）は何もしない：行ったり来たりや、うっかり外すのを防ぐ
+          this.lastTap = null;
+        } else if (this.opts.onTap && this.opts.onTap(p.x, p.y)) {
+          // となりの違う色のブロックをタップ → 乗り移り
+          this.lastTap = null;
+          this.transferTapT = t;
+          this.gesture('tap');
+        } else if (lt && t - lt.t < DOUBLE_MS && Math.hypot(p.x - lt.x, p.y - lt.y) < DOUBLE_DIST) {
           this.edges.detach = true;
           this.lastTap = null;
           this.gesture('doubletap');
         } else {
           this.lastTap = { t: t, x: p.x, y: p.y };
-          if (this.opts.onTap) this.opts.onTap(p.x, p.y);
         }
       } else {
         this.lastTap = null;
@@ -207,6 +216,7 @@
     this.edges.skip = true;
     if (c === 'ArrowUp' || c === 'KeyW' || c === 'Space') { this.edges.jump = true; this.edges.flickDir = 0; this.gesture('flick'); }
     if (c === 'ArrowDown' || c === 'KeyS' || c === 'KeyX' || c === 'Backspace') { this.edges.detach = true; this.gesture('doubletap'); }
+    if (c === 'KeyE' || c === 'Enter' || c === 'KeyT') { this.edges.transfer = true; this.gesture('tap'); }
     if (c === 'KeyR' && this.opts.onUI) this.opts.onUI('rewind');
     if ((c === 'KeyM' || c === 'Escape') && this.opts.onUI) this.opts.onUI('menu');
   };
@@ -229,9 +239,9 @@
     var out = {
       dir: dir, held: held,
       jump: this.edges.jump, detach: this.edges.detach, skip: this.edges.skip,
-      flickDir: this.edges.flickDir
+      flickDir: this.edges.flickDir, transfer: this.edges.transfer
     };
-    this.edges.jump = false; this.edges.detach = false; this.edges.skip = false; this.edges.flickDir = 0;
+    this.edges.jump = false; this.edges.detach = false; this.edges.skip = false; this.edges.flickDir = 0; this.edges.transfer = false;
     return out;
   };
 
