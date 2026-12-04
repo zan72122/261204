@@ -21,14 +21,10 @@ export const LAYOUT = {
   kotatsu: { pos: V(1.3, 0, 1.05), rot: 0.12, outlet: { p: V(3, 0.34, 0.98), n: V(-1, 0, 0) }, along: [V(1.3, R, 0.3), V(2.08, R, 0.36), V(2.3, R, 0.7)] },
   tree: { outlet: { p: V(2.68, 0.34, -2.5), n: V(0, 0, 1) } },
 };
-// plug resting spots around the pile at the start (from the mockup S1, spread a little for big fingers)
-export const SPOTS = {
-  lamp: { pre: V(-1.05, R, 0.25), end: V(-1.45, R, 0.02), dir: V(-1, 0, -0.3) },
-  tv: { pre: V(-0.5, R, -0.25), end: V(-0.62, R, -0.72), dir: V(-0.2, 0, -1) },
-  aqua: { pre: V(-0.8, R, 1.15), end: V(-1.1, R, 1.55), dir: V(-0.6, 0, 1) },
-  fan: { pre: V(0.35, R, 0.15), end: V(0.75, R, -0.12), dir: V(0.85, 0, -0.5) },
-  kotatsu: { pre: V(0.15, R, 1.15), end: V(0.3, R, 1.62), dir: V(0.3, 0, 1) },
-};
+// plug resting spots at the start: every plug already lies a little OUTSIDE the pile, on its front side,
+// pointing outwards (easy to see and to grab; a short pull frees the cable)
+const spot = (deg) => { const a = deg * Math.PI / 180, c = Math.cos(a), s = Math.sin(a); return { pre: V(PILE.x + c * 0.58, R, PILE.z + s * 0.58), end: V(PILE.x + c * 0.98, R, PILE.z + s * 0.98), dir: V(c, 0, s) }; };
+export const SPOTS = { lamp: spot(168), aqua: spot(132), tv: spot(100), kotatsu: spot(58), fan: spot(-18) };
 
 // outlet geometry helpers: face direction leans towards the play camera
 export function outletInfo(k) {
@@ -45,6 +41,7 @@ export function makeOutlet(k) {
   const I = outletInfo(k); const g = outlet(k); g.position.copy(I.center); g.lookAt(I.center.clone().add(I.face));
   // a small white housing that ties the leaning plate to the wall
   const h = mesh(rbox(0.3, 0.3, 0.16, 0.05), mat('#f4efe6', { rough: 0.4 }), V(0, 0, -0.075)); h.scale.setScalar(1.45 * 0.98); g.add(h);
+  g.userData.dimMats.push({ m: h.material, base: h.material.color.clone() });
   return { group: g, info: I };
 }
 
@@ -75,7 +72,8 @@ export function tangleRoute(k, i, exit, seed = 7) {
   const rand = rng(seed + i * 13); const C = PILE; const toC = C.clone().sub(exit); const side = V(-toC.z, 0, toC.x).normalize();
   const m1 = exit.clone().lerp(C, 0.4).add(side.clone().multiplyScalar((rand() - 0.5) * 0.5)); m1.y = R; const m2 = exit.clone().lerp(C, 0.72).add(side.clone().multiplyScalar((rand() - 0.5) * 0.3)); m2.y = R;
   const sp = SPOTS[k];
-  return [exit.clone(), m1, m2, ...tanglePts(rand, C, { n: 9, a0: i * 1.3, avoid: CATSPOT, avoidR: 0.34 }), ...tanglePts(rand, C, { n: 3, a0: i * 2.1, avoid: CATSPOT, avoidR: 0.34 }), sp.pre.clone(), sp.end.clone()];
+  // a shallow tangle: each cable makes only one loose loop in the pile, so a short pull frees it
+  return [exit.clone(), m1, m2, ...tanglePts(rand, C, { n: 3, R0: 0.16, R1: 0.48, h: 0.12, a0: i * 1.3, avoid: CATSPOT, avoidR: 0.34 }), sp.pre.clone(), sp.end.clone()];
 }
 
 // ---------- collision world for ropes and the held plug ----------
