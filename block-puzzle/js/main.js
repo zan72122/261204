@@ -421,7 +421,7 @@
       if (E.mood === 'surprised' && w.state === 'play' && w.time - this.lastProgress < 1.2) { E.mood = 'happy'; E.moodT = 0.6; }
       else E.mood = 'normal';
     }
-    if (w.state === 'play' && b.vy > 6.5 && E.mood === 'normal') E.mood = 'surprised', E.moodT = 0.1;
+    if (w.state === 'play' && b.vy > 6.5 && E.mood === 'normal') { E.mood = 'surprised'; E.moodT = 0.1; }
     // まだ何もしていない最初の1秒は「- -」の目（参照画像のコマ1）
     if (w.state === 'intro' && w.introT < 0.25) E.blink = Math.max(E.blink, 0.02);
 
@@ -457,7 +457,7 @@
       bu.x += Math.sin(this.time * 0.8 + bu.ph) * 0.08 * dt;
       if (bu.y < -0.5) { bu.y = 16.5; bu.x = rand(0, 22); }
       var c = Math.floor(bu.x), r = Math.floor(bu.y);
-      bu.hidden = r >= 0 && r < w.H && w.solid(c, r);
+      bu.hidden = r >= w.H || w.solid(c, r);
     }
 
     // 巻き戻しボタンをそっと光らせる（長いあいだ進まないとき）
