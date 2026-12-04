@@ -46,7 +46,7 @@ const pt = (e) => ({ x: e.clientX, y: e.clientY });
 cv.addEventListener('pointerdown', (e) => { e.preventDefault(); game.unlockAudio(); if (active !== null) return; active = e.pointerId; try { cv.setPointerCapture(e.pointerId); } catch (_) { } game.down(pt(e)); });
 cv.addEventListener('pointermove', (e) => { if (e.pointerId !== active) return; e.preventDefault(); game.move(pt(e)); });
 const up = (e) => { if (e.pointerId !== active) return; active = null; game.up(pt(e)); };
-cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up); cv.addEventListener('lostpointercapture', up);
+cv.addEventListener('pointerup', up); cv.addEventListener('pointerup', () => game.unlockAudio()); document.addEventListener('touchend', () => game.unlockAudio(), { passive: true }); cv.addEventListener('pointercancel', up); cv.addEventListener('lostpointercapture', up);
 for (const ev of ['gesturestart', 'gesturechange', 'touchmove', 'dblclick', 'contextmenu']) document.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
 document.addEventListener('visibilitychange', () => game.visibility(!document.hidden));
 

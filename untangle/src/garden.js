@@ -60,7 +60,7 @@ export function bigTree(parent, { pos = TREE, seed = 5, bulbs = 1800 } = {}) {
   for (const [p, s] of clumps) { const sg = sphere(s, 22, 16); const pp = sg.attributes.position; const v = new THREE.Vector3(); for (let k = 0; k < pp.count; k++) { v.fromBufferAttribute(pp, k); const w = v.clone().add(p); const d = 1 + 0.18 * n3(w.x * 1.6, w.y * 1.6, w.z * 1.6) + 0.06 * n3(w.x * 5, w.y * 5, w.z * 5); v.multiplyScalar(d); pp.setXYZ(k, v.x, v.y, v.z); } sg.computeVertexNormals(); stat.add(mesh(sg, leafM, p)); }
   // bulbs
   const cols = ['#fff2c8', '#fff2c8', '#ffe7a0', '#ffd04a', '#ff7aa0', '#7ad7ff', '#9bff8a', '#c79bff', '#ff9a5a', '#fff2c8'].map(c => new THREE.Color(c));
-  const ig = sphere(1, 8, 6); const im = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
+  const ig = sphere(1, 6, 4); const im = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
   const inst = new THREE.InstancedMesh(ig, im, bulbs); const M4 = new THREE.Matrix4(); const q = new THREE.Quaternion(); const c = new THREE.Color(); let n = 0; const info = [];
   while (n < bulbs) { const [p, s] = clumps[Math.floor(r() * clumps.length)]; const d = V(r() * 2 - 1, r() * 2 - 1, r() * 2 - 1).normalize(); if (d.y < -0.6) continue; const bp = p.clone().add(d.multiplyScalar(s * (1.02 + 0.1 * r()))); if (bp.distanceTo(cc) < 1.8) continue; const sz = 0.045 + r() * 0.03; M4.compose(bp, q, V(sz, sz, sz)); inst.setMatrixAt(n, M4); info.push({ col: cols[Math.floor(r() * cols.length)], b: 4.5 + r() * 3, ph: r() * 6.28, h: bp.y }); n++; }
   inst.instanceMatrix.needsUpdate = true; inst.castShadow = false; g.add(inst);

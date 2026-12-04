@@ -184,8 +184,9 @@ export class Game {
     if (this.tree.k > 0 || this.treeSpark > 0) { this.treeSpark = Math.max(0, (this.treeSpark || 0) - dt); this.tree.set(this.tree.k, t, this.treeSpark > 0 ? 1 - Math.abs(this.treeSpark - 1) : 0); }
     if (this.fairyK !== undefined) this.garden.fairy.set(this.fairyK, this.fairyWave ?? 1, t);
     // gentle hints when nothing happens for a while (no text: the cat helps, outlets glow)
-    if (this.phase === 'play' && !this.hold) { this.idleT += dt; const lim = this.hintsGiven === 0 ? 11 : 15; if (this.idleT > lim && !this.catBusy) { this.idleT = 0; this.catHelp(); } }
-    if (this.phase === 'play' && !this.hold && !this.catBusy) { this.inviteT -= dt; if (this.inviteT < 0) { this.inviteT = 3.2; const loose = ORDER.filter(k => this.cables[k].state === 'loose'); if (loose.length) { const c = this.cables[loose[this.inviteI++ % loose.length]]; c.hop = 0.5; } } }
+    const helpPhase = this.phase === 'play' || this.phase === 'garden';
+    if (helpPhase && !this.hold && !this.pending) { this.idleT += dt; const lim = this.hintsGiven === 0 ? 11 : 15; if (this.idleT > lim && !this.catBusy) { this.idleT = 0; this.catHelp(); } }
+    if (helpPhase && !this.hold && !this.catBusy) { this.inviteT -= dt; if (this.inviteT < 0) { this.inviteT = 3.2; const loose = this.looseCables(); if (loose.length) loose[this.inviteI++ % loose.length].hop = 0.5; } }
     if (this.phase === 'free') { this.starT = (this.starT ?? 8) - dt; if (this.starT < 0) { this.starT = 14 + Math.random() * 10; this.shootingStar(); } }
     this.updateShooting(dt);
     this.sound.tick();
@@ -368,25 +369,26 @@ export class Game {
     // thin out straight runs
     const out = []; for (let i = 0; i < cells.length; i++) if (i === cells.length - 1 || i % 3 === 2) out.push(cells[i]); out[out.length - 1] = to.clone(); return out;
   }
+  looseCables() { if (this.phase === 'garden') return this.rainbow && this.rainbow.state === 'loose' ? [this.rainbow] : []; return ORDER.map(k => this.cables[k]).filter(c => c.state === 'loose'); }
   async catHelp() {
-    const loose = ORDER.map(k => this.cables[k]).filter(c => c.state === 'loose'); if (!loose.length) return;
+    const loose = this.looseCables(); if (!loose.length) return; const garden = this.phase === 'garden'; const W = garden ? this.gardenWorld : this.world;
     const c = loose.sort((a, b) => a.rope.end.distanceTo(a.info.approach) - b.rope.end.distanceTo(b.info.approach))[0];
     const tok = ++this.catTok; this.catBusy = true; this.hintsGiven++; const cat = this.cat;
     if (cat.sleep) { cat.sleep = false; cat.setEyes('open'); cat.setPose('stand'); cat.group.position.set(1.72, 0, 2.05); await this.after(0.4); if (tok !== this.catTok) return; }
     const goal = c.info.approach.clone().setY(0); const plugP = c.rope.end.clone().setY(0); const dirG = goal.clone().sub(plugP); const dist = dirG.length(); dirG.normalize();
     const stand = plugP.clone().addScaledVector(dirG, -0.5);
-    this.world.clampPoint(stand, 0.25); stand.y = 0;
+    W.clampPoint(stand, 0.25); stand.y = 0;
     await cat.walkPath(this.catPath(cat.pos, stand), 0.85); if (tok !== this.catTok || c.state !== 'loose') { this.catBusy = false; return; }
     cat.faceTo(goal); cat.setPose('push', 0.3); cat.pushing = 1; this.sound.meow();
     c.state = 'catpush'; c.rope.wake(); c.backPos = c.rope.end.clone(); c.rope.endPin = c.backPos.clone(); c.dir.copy(dirG);
-    const push = Math.max(0.3, Math.min(1.6, dist - 0.9)); const to = c.backPos.clone().addScaledVector(dirG, push); this.world.clampPoint(to, 0.15); to.y = R + 0.06;
+    const push = Math.max(0.3, Math.min(1.6, dist - 0.9)); const to = c.backPos.clone().addScaledVector(dirG, push); W.clampPoint(to, 0.15); to.y = c.backPos.y;
     c.emph = 6;
     await new Promise((res) => { this.catPush = { c, from: c.backPos.clone(), to, k: 0, dur: push / 0.32, dirG, res }; });
     if (tok !== this.catTok) return;
     cat.pushing = 0; cat.setPose('sit', 0.35); if (c.state === 'catpush') { c.state = 'loose'; c.rope.endPin = null; }
     cat.look = c.info.center.clone(); this.sound.meow(); c.emph = 4; c.hop = 0.5;
     await this.after(3.2); if (tok !== this.catTok) return;
-    this.catBusy = false; cat.look = null; this.catGoIdle(tok);
+    this.catBusy = false; cat.look = null; if (garden) { cat.faceTo(TREE); cat.setPose('sit', 0.4); } else this.catGoIdle(tok);
   }
   updateCatPush(dt) {
     const P = this.catPush; const c = P.c; if (c.state !== 'catpush') { this.catPush = null; P.res(); return; }
@@ -437,7 +439,7 @@ export class Game {
     await this.after(4.0);
     this.shot('gardenB', 3.0, { arc: 1.0 });
     await this.after(3.0);
-    this.phase = 'garden'; this.catBusy = false; this.rainbow.hint = 1;
+    this.phase = 'garden'; this.idleT = 0; this.hintsGiven = 0; this.catBusy = false; this.rainbow.hint = 1;
     this.rainbow.plug.userData.inner && (this.rainbow.hop = 0.5);
   }
   makeGardenWorld() {
