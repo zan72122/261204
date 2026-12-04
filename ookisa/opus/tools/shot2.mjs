@@ -8,11 +8,12 @@ pg.on('console', m => { if (m.type() !== 'log' || /err/i.test(m.text())) console
 pg.on('pageerror', e => console.log('[pageerror]', e.message, e.stack));
 await pg.goto(url);
 await pg.waitForFunction(() => document.title.startsWith('ready') || document.title.startsWith('done'), null, { timeout: 90000 });
+if (process.env.CLICK) await pg.mouse.click(+w / 2, +h / 2);
 let i = 0;
 for (const d of delays.split(',')) {
   await pg.waitForTimeout(+d);
   const f = `${out}${delays.includes(',') ? '_' + (i++) : ''}.png`;
   await pg.screenshot({ path: f });
-  console.log('saved', f, await pg.evaluate(() => { const s = window.app && app.show; return s ? JSON.stringify({ ph: s.phase, n: s.n, mode: s.mode, words: s.style.words, set: s.style.set, fps: app.dpr }) : ''; }));
+  console.log('saved', f, await pg.evaluate(() => { const s = window.app && app.show; return s ? JSON.stringify({ ph: s.phase, n: s.n, mode: s.mode, words: s.style.words, set: s.style.set, dpr: app.dpr, state: app.state }) : ''; }));
 }
 await b.close();

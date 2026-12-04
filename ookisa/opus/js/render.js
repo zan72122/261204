@@ -547,6 +547,9 @@ export class Renderer {
     if (Y - ihp > this.H + 50 || Y + ihp < -50) return;
     const lit = e.lit || litSprite(it, this.style.L || { key: 'n' });
     let lv = pickMip(lit.levels, iwp * this.dpr * (e.blur ? 1 / (1 + e.blur) : 1));
+    // 写真の画素より何倍も大きく写るときは、小さい段からなめらかに広げて「手前のボケ」に見せる（画素のギザギザを出さない）
+    const mag = iwp * this.dpr / lit.levels[0].width;
+    if (mag > 3) lv = pickMip(lit.levels, lit.levels[0].width / Math.min(3, mag / 5));
     g.save();
     g.translate(X, Y);
     if (e.rot) g.rotate(-e.rot);

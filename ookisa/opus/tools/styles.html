@@ -7,7 +7,15 @@ import { chooseStyle, SET_NAMES } from '../js/style.js';
 import { autoMode } from '../js/show.js';
 buildTextures(); FX.grain = TEX.grain;
 await loadAll();
-const P = [['man','tower','h',20261204,'デモ（固定）'],['ant','apple'],['block','pudding'],['pudding','dino'],['apple','elephant'],['cup','bathtub'],['icecream','dog'],['ball','car'],['cat','bus'],['bucket','pool'],['teddy','rocket'],['balloon','whale'],['dog','shinkansen'],['futon','house'],['girl','giraffe'],['bathtub','pool'],['man','dome'],['car','whale'],['elephant','house'],['bus','tower'],['giraffe','rocket'],['dino','dome'],['house','tower'],['whale','fuji'],['shinkansen','fuji'],['pool','dome'],['rocket','tower'],['dome','fuji'],['ant','fuji'],['cup','pool'],['girl','man'],['apple','apple']];
+const P = [
+  ['man','tower','h',20261204,'デモ（固定）'],
+  ['ant','apple','w',11],['pudding','dino','h',12],['icecream','dog','w',13],['ball','car','h',14],['balloon','whale','v',15],
+  ['dog','shinkansen','w',16],['giraffe','rocket','h',17],['bucket','pool','v',18],['man','dome','h',19],['cup','pool','w',31],
+  ['teddy','elephant','h',32],['girl','giraffe','a',33],['apple','whale','v',34],['ant','fuji','h',35],['block','house','h',36],['futon','bus','a',37],
+  ['block','pudding'],['apple','elephant'],['cup','bathtub'],['cat','bus'],['teddy','rocket'],['futon','house'],['bathtub','pool'],
+  ['car','whale'],['elephant','house'],['bus','tower'],['dino','dome'],['house','tower'],['whale','fuji'],['shinkansen','fuji'],
+  ['pool','dome'],['rocket','tower'],['dome','fuji'],['girl','man'],['apple','apple'],
+];
 const MN = { h: 'たかさ', w: 'よこ', a: 'ひろさ', v: 'かさ' };
 const rows = [];
 let i = 1;
@@ -20,7 +28,8 @@ for (const p of P) {
   const st = chooseStyle(S, B, m, seed, force);
   if (p[4]) st.set = 'street';
   const w = st.words;
-  rows.push(`| ${p[4] ? p[4] + '：' : ''}${a.name} × ${b.name} | ${MN[m]} | ${SET_NAMES[st.set]} | ${w.light} | ${w.camera} | ${w.color} | ${w.texture} | ${w.motion} | ${w.real} |`);
+  const q = p[4] ? '（はじめに自動で流れる）' : `\`?s=${p[0]}&b=${p[1]}&m=${m}&seed=${seed}\``;
+  rows.push(`| ${p[4] ? p[4] + '：' : ''}${a.name} × ${b.name} | ${MN[m]} | ${SET_NAMES[st.set]} | ${w.light} | ${w.camera} | ${w.color} | ${w.texture} | ${w.motion} | ${w.real} | ${q} |`);
   i++;
 }
 document.getElementById('o').textContent = rows.join('\n');
