@@ -1,0 +1,80 @@
+/*
+ * ランダム操作のファズテスト：めちゃくちゃに操作しても
+ *  - 体やブロックが壁・互いにめり込まない
+ *  - 座標が NaN/Infinity にならない
+ *  - 体の形がつながっている
+ * ことを確かめる。実行: node block-puzzle/tests/fuzz.js [秒数] [シード数]
+ */
+'use strict';
+var Engine = require('../js/engine.js');
+var LEVELS = require('../js/levels.js');
+
+var SECONDS = +process.argv[2] || 90;
+var SEEDS = +process.argv[3] || 6;
+var DT = 1 / 120;
+
+function rng(seed) {
+  var s = seed >>> 0;
+  return function () { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+}
+
+function connected(rel) {
+  var key = function (c) { return c[0] + ',' + c[1]; };
+  var set = {};
+  rel.forEach(function (c) { set[key(c)] = 1; });
+  var seen = {}, stack = [rel[0]];
+  seen[key(rel[0])] = 1;
+  while (stack.length) {
+    var c = stack.pop();
+    [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(function (d) {
+      var k = (c[0] + d[0]) + ',' + (c[1] + d[1]);
+      if (set[k] && !seen[k]) { seen[k] = 1; stack.push([c[0] + d[0], c[1] + d[1]]); }
+    });
+  }
+  return Object.keys(seen).length === rel.length;
+}
+
+var problems = 0;
+LEVELS.forEach(function (def) {
+  for (var seed = 1; seed <= SEEDS; seed++) {
+    var r = rng(seed * 7919 + def.id);
+    var w = new Engine.World(def);
+    var dir = 0, held = false, hold = 0;
+    var stats = { clears: 0 };
+    for (var i = 0; i < SECONDS / DT; i++) {
+      if (hold <= 0) {
+        var p = r();
+        dir = p < 0.4 ? -1 : p < 0.8 ? 1 : 0;
+        held = r() < 0.85;
+        hold = 0.1 + r() * 1.2;
+      }
+      hold -= DT;
+      var input = { dir: dir, held: held, jump: r() < 0.012, detach: r() < 0.004 };
+      w.step(DT, input);
+      w.drainEvents();
+      if (w.finished) { stats.clears++; w.reset(); continue; }
+
+      var b = w.body;
+      if (!isFinite(b.x) || !isFinite(b.y)) { console.log('NaN body', def.id, seed, i); problems++; break; }
+      var ba = w.bodyAbs();
+      if (w.overlaps(ba, w.rectsForBody())) {
+        console.log('OVERLAP body L' + def.id + ' seed' + seed + ' t=' + w.time.toFixed(2), b.x, b.y);
+        problems++; break;
+      }
+      if (!connected(w.bodyRel())) { console.log('DISCONNECTED L' + def.id); problems++; break; }
+      var bad = false;
+      for (var k = 0; k < w.blocks.length; k++) {
+        var B = w.blocks[k];
+        if (!isFinite(B.x) || !isFinite(B.y)) { bad = true; break; }
+        if (w.overlaps(w.blockAbs(B), w.rectsForBlock(B, true))) {
+          console.log('OVERLAP block ' + B.letter + ' L' + def.id + ' seed' + seed + ' t=' + w.time.toFixed(2), B.x, B.y, 'body', b.x, b.y);
+          bad = true; break;
+        }
+      }
+      if (bad) { problems++; break; }
+    }
+    console.log('L' + def.id + ' seed' + seed + ': ok  (merges=' + w.stats.merges + ' detaches=' + w.stats.detaches + ' respawns=' + w.stats.respawns + ' clears=' + stats.clears + ')');
+  }
+});
+console.log(problems === 0 ? '\nFUZZ OK' : '\n' + problems + ' PROBLEMS');
+process.exit(problems === 0 ? 0 : 1);
