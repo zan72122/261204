@@ -1,0 +1,8 @@
+<!doctype html><html><body><script type="module">
+import { ITEMS } from '../js/catalog.js';
+import { loadAll } from '../js/assets.js';
+await loadAll();
+const out = ITEMS.map(it => `${it.id} img=${it.spr.w}x${it.spr.h} box=${JSON.stringify(it.spr.box)} mpp=${it.spr.mpp.toExponential(3)} vis.w=${it.vis.w.toFixed(4)} vis.h=${it.vis.h.toFixed(4)} uh=${it.vis.uh.toFixed(4)}`);
+console.log(out.join('\n'));
+document.title = 'done';
+</script></body></html>
