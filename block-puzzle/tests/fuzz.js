@@ -96,7 +96,9 @@ LEVELS.forEach(function (def) {
         var msg = null;
         if (totalCells(w) !== cells0) msg = 'CELL COUNT ' + totalCells(w) + ' != ' + cells0;
         b.pieces.forEach(function (pc) { if (pc.color !== b.color) msg = 'PIECE COLOR ' + pc.color + ' on ' + b.color + ' body'; });
-        var heroes = (b.hero ? 1 : 0) + w.blocks.filter(function (B) { return B.hero; }).length;
+        var heroes = (b.hero ? 1 : 0) + w.blocks.filter(function (B) { return B.hero; }).length +
+          b.pieces.filter(function (pc) { return pc.hero; }).length +
+          w.blocks.reduce(function (n, B) { return n + (B.parts || []).filter(function (pc) { return pc.hero; }).length; }, 0);
         if (heroes !== 1) msg = 'HERO COUNT ' + heroes;
         if (msg) { console.log(msg + ' L' + def.id + ' seed' + seed + ' t=' + w.time.toFixed(2)); problems++; break; }
       }

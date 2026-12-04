@@ -32,7 +32,13 @@
     // 拡張（BRIEF2）
     TRANSFER_GAP: 0.3,    // 乗り移り：これくらい離れていても「隣り合っている」とみなす（5歳向けにゆるめ）
     TRANSFER_OVERLAP: 0.3,// 乗り移り：隣り合う辺の重なり幅
-    PUSH_SPEED: 3.6       // 違う色のブロックを押しているときの速さ
+    PUSH_SPEED: 3.6,      // 違う色のブロックを押しているときの速さ
+    // 第3拡張（BRIEF3）：型とパネル
+    PANEL_OVERLAP: 0.3,   // パネルに「触れている」とみなす辺の重なり幅
+    KNOCK_DIST: 0.5,      // 形が違うときの跳ね返り（マス）
+    KNOCK_SPEED: 4.5,     // 跳ね返りの速さ（マス/秒）
+    KNOCK_HOP: 3.2,       // 跳ね返りの小さな跳ね（上向きの速さ）。高さ約0.25マス
+    BOUNCE_COOL: 0.6      // 跳ね返りのあと、次の跳ね返りまでの間（暴走しないように）
   };
   CFG.JUMP_V = Math.sqrt(2 * CFG.G_UP * CFG.JUMP_HEIGHT);
 
@@ -42,13 +48,26 @@
     return v;
   }
 
+  // 形の見分け用の文字列（いちばん左上を 0,0 にそろえ、向きはそのまま＝回転はしない）
+  function shapeKey(cells) {
+    var minx = Infinity, miny = Infinity;
+    for (var i = 0; i < cells.length; i++) { minx = Math.min(minx, cells[i][0]); miny = Math.min(miny, cells[i][1]); }
+    var ks = [];
+    for (var j = 0; j < cells.length; j++) ks.push(Math.round(cells[j][0] - minx) + ',' + Math.round(cells[j][1] - miny));
+    ks.sort();
+    return ks.join(';');
+  }
+
   /* ---------- レベル解析 ---------- */
   // 記号: '#' 壁 / '.' 空 / 'P' 主人公 / 'G' 緑ゴール / 英小文字 ブロック（同じ文字は同じブロック）
+  // 第3拡張： 数字 '1'〜'9' 壁パネル（同じ数字は同じ1枚） / 英大文字（P・G 以外）型のマス（空きマスとして扱う）
+  //           def.molds = { 型の文字: 'パネルの数字' } で、型とパネルを対にする
   function parseLevel(def) {
     var rows = def.map;
     var H = rows.length, W = rows[0].length;
     var grid = new Uint8Array(W * H);
     var pieceCells = {};
+    var panelCells = {}, moldCells = {};
     var spawn = null, goal = null;
     for (var y = 0; y < H; y++) {
       if (rows[y].length !== W) throw new Error('level ' + def.id + ': row ' + y + ' has width ' + rows[y].length + ' (expected ' + W + ')');
@@ -58,6 +77,8 @@
         else if (ch === 'P') spawn = { x: x, y: y };
         else if (ch === 'G') goal = { x: x, y: y };
         else if (ch >= 'a' && ch <= 'z') (pieceCells[ch] = pieceCells[ch] || []).push([x, y]);
+        else if (ch >= '1' && ch <= '9') { grid[y * W + x] = 2; (panelCells[ch] = panelCells[ch] || []).push([x, y]); }
+        else if (ch >= 'A' && ch <= 'Z') (moldCells[ch] = moldCells[ch] || []).push([x, y]);
         else if (ch !== '.') throw new Error('level ' + def.id + ': unknown char ' + ch);
       }
     }
@@ -75,7 +96,20 @@
         x: minx, y: miny
       });
     });
-    return { W: W, H: H, grid: grid, blocks: blocks, spawn: spawn, goal: goal, heroColor: def.heroColor || 'yellow' };
+    // 壁パネルと、対になる型
+    var panels = [];
+    Object.keys(panelCells).sort().forEach(function (k) {
+      var mold = null;
+      Object.keys(def.molds || {}).forEach(function (m) {
+        if (def.molds[m] === k) {
+          if (!moldCells[m]) throw new Error('level ' + def.id + ': mold ' + m + ' has no cells');
+          mold = { letter: m, cells: moldCells[m], key: shapeKey(moldCells[m]) };
+        }
+      });
+      if (!mold) throw new Error('level ' + def.id + ': panel ' + k + ' has no mold');
+      panels.push({ id: k, cells: panelCells[k], mold: mold });
+    });
+    return { W: W, H: H, grid: grid, blocks: blocks, spawn: spawn, goal: goal, heroColor: def.heroColor || 'yellow', panels: panels };
   }
 
   /* ---------- 幾何ユーティリティ ---------- */
@@ -135,6 +169,25 @@
     return false;
   }
 
+  // もと体だったブロック B を、体に取りこむ順（どれも、それまでのかたまりに辺でつながる順）の部品に分ける
+  function splitFormerBody(B, ix, iy, rel) {
+    var sh = function (cs) { return cs.map(function (c) { return [c[0] + ix, c[1] + iy]; }); };
+    var rest = [{ id: B.id, letter: B.letter, color: B.color, cells: sh(B.core), home: B.home, hero: !!B.hero }];
+    (B.parts || []).forEach(function (p) {
+      rest.push({ id: p.id, letter: p.letter, color: p.color, cells: sh(p.cells), home: p.home, hero: !!p.hero });
+    });
+    var acc = rel.slice(), out = [];
+    while (rest.length) {
+      var k = 0;
+      while (k < rest.length && !edgeConnected(rest[k].cells, acc)) k++;
+      if (k === rest.length) k = 0;
+      var p = rest.splice(k, 1)[0];
+      out.push(p);
+      acc = acc.concat(p.cells);
+    }
+    return out;
+  }
+
   function cellsIntersect(relA, relB) {
     for (var i = 0; i < relA.length; i++)
       for (var j = 0; j < relB.length; j++)
@@ -153,6 +206,10 @@
     this.W = L.W; this.H = L.H; this.grid = L.grid;
     this.goal = L.goal;
     this.spawn = L.spawn;
+    // 壁パネル：壊れるまでは壁と同じ（grid=2）。面を最初からやり直すと戻る（reset で作り直す）
+    this.panels = L.panels.map(function (P) {
+      return { id: P.id, cells: P.cells, mold: P.mold, broken: false, matched: false, bump: 0 };
+    });
     this.blocks = L.blocks.map(function (b) {
       return {
         id: b.id, letter: b.letter, color: b.color, cells: b.cells, x: b.x, y: b.y, vy: 0,
@@ -165,7 +222,8 @@
       x: L.spawn.x, y: L.spawn.y, vx: 0, vy: 0,
       color: L.heroColor, core: [[0, 0]], coreId: 100, coreLetter: 'P', coreHome: { x: L.spawn.x, y: L.spawn.y }, hero: true,
       pieces: [], grounded: false, coyote: 0, jumpBuf: 0, airDir: 0,
-      off: { x: 0, y: 0 }, facing: 1, lastLand: 0, pushing: 0
+      off: { x: 0, y: 0 }, facing: 1, lastLand: 0, pushing: 0,
+      knock: null, bounceCool: 0
     };
     this.time = 0;
     this.events = [];
@@ -174,7 +232,7 @@
     this.clearT = 0;
     this.finished = false;
     this._relCache = null;
-    this.stats = { merges: 0, detaches: 0, respawns: 0, jumps: 0, transfers: 0, pushes: 0 };
+    this.stats = { merges: 0, detaches: 0, respawns: 0, jumps: 0, transfers: 0, pushes: 0, breaks: 0, bounces: 0 };
     this.updateGrounded();
   };
 
@@ -188,7 +246,7 @@
   World.prototype.solid = function (c, r) {
     if (c < 0 || c >= this.W || r < 0) return true;
     if (r >= this.H) return false; // 下は奈落
-    return this.grid[r * this.W + c] === 1;
+    return this.grid[r * this.W + c] !== 0; // 1＝壁、2＝まだ壊れていない壁パネル
   };
 
   World.prototype.bodyRel = function () {
@@ -377,6 +435,8 @@
     var target = dir * (b.pushing > 0 ? CFG.PUSH_SPEED : CFG.MOVE_SPEED);
     var acc = b.grounded ? (dir !== 0 ? CFG.ACCEL_GROUND : CFG.DECEL_GROUND) : CFG.ACCEL_AIR;
     b.vx = approach(b.vx, target, acc * dt);
+    if (b.knock) { b.vx = 0; dir = 0; } // 跳ね返り中は横の入力を受けない（短い時間だけ）
+    b.bounceCool = Math.max(0, b.bounceCool - dt);
 
     // ジャンプ（先行入力＋コヨーテタイム）
     if (input.jump) {
@@ -393,7 +453,9 @@
     var g = b.vy < 0 ? CFG.G_UP : CFG.G_DOWN;
     b.vy = Math.min(b.vy + g * dt, CFG.MAX_FALL);
 
-    this.moveBodyX(b.vx * dt, dir);
+    if (b.knock) this.stepKnock(dt);
+    else this.moveBodyX(b.vx * dt, dir);
+    this._bonked = false;
     this.moveBodyY(b.vy * dt);
 
     var was = b.grounded;
@@ -410,6 +472,7 @@
     this.stepBlocks(dt);
     this.updateArming();
     this.checkMerges();
+    this.checkPanels(input.dir && input.held ? input.dir : dir);
     this.checkGoal();
     this.checkPit();
     this.decayOffsets(dt);
@@ -512,9 +575,104 @@
 
     b.y += allowed;
     if (Math.abs(allowed) < Math.abs(dy) - E) {
-      if (dy < 0) this.emit('bonk', { x: b.x, y: b.y });
+      if (dy < 0) { this.emit('bonk', { x: b.x, y: b.y }); this._bonked = true; }
       b.vy = 0;
     }
+  };
+
+  /* ---------- 第3拡張：型と壁パネル ---------- */
+  // 今の体の形が、その型と同じか（向きもそのまま。回転した形は別の形）
+  World.prototype.matchesMold = function (P) {
+    return shapeKey(this.bodyRel()) === P.mold.key;
+  };
+
+  // 体とパネルの接し方：side＝横で接している向き（右に接していれば 1、左なら -1）、up＝頭の上、down＝足の下
+  World.prototype.panelContact = function (P) {
+    var a = this.bodyAbs(), res = { side: 0, up: false, down: false, any: false };
+    var sideOv = { '1': 0, '-1': 0 }, upOv = 0, downOv = 0;
+    for (var i = 0; i < a.length; i++) {
+      var al = a[i][0], at = a[i][1];
+      for (var j = 0; j < P.cells.length; j++) {
+        var bl = P.cells[j][0], bt = P.cells[j][1];
+        var ovy = Math.min(at + 1, bt + 1) - Math.max(at, bt);
+        var ovx = Math.min(al + 1, bl + 1) - Math.max(al, bl);
+        if (Math.abs(bl - (al + 1)) <= CFG.TOUCH && ovy > 0) sideOv['1'] += ovy;
+        if (Math.abs(al - (bl + 1)) <= CFG.TOUCH && ovy > 0) sideOv['-1'] += ovy;
+        if (Math.abs(at - (bt + 1)) <= CFG.TOUCH && ovx > 0) upOv += ovx;
+        if (Math.abs(bt - (at + 1)) <= CFG.TOUCH && ovx > 0) downOv += ovx;
+      }
+    }
+    if (sideOv['1'] >= CFG.PANEL_OVERLAP) res.side = 1;
+    else if (sideOv['-1'] >= CFG.PANEL_OVERLAP) res.side = -1;
+    res.up = upOv >= CFG.PANEL_OVERLAP;
+    res.down = downOv >= CFG.PANEL_OVERLAP;
+    res.any = res.side !== 0 || res.up || res.down;
+    return res;
+  };
+
+  World.prototype.checkPanels = function (dir) {
+    var b = this.body;
+    for (var i = 0; i < this.panels.length; i++) {
+      var P = this.panels[i];
+      if (P.broken) continue;
+      var match = this.matchesMold(P);
+      if (match && !P.matched) this.emit('moldMatch', { id: P.id });
+      P.matched = match;
+      var c = this.panelContact(P);
+      if (!c.any) continue;
+      if (match) { this.breakPanel(P, c); continue; }
+      // 形が違う：横から押し当たったら、少し跳ね返す。下から頭をぶつけたら、少し押し戻す
+      if (c.side !== 0 && dir === c.side && !b.knock && b.bounceCool <= 0) this.bounceFrom(P, c.side);
+      else if (c.up && this._bonked && b.bounceCool <= 0) {
+        b.vy = Math.max(b.vy, 2);
+        b.bounceCool = CFG.BOUNCE_COOL;
+        P.bump = 1;
+        this.stats.bounces++;
+        this.emit('panelBounce', { id: P.id, side: 0, x: b.x, y: b.y });
+      }
+    }
+  };
+
+  // 跳ね返り：パネルと反対へ半マスほど。接地していたら、足場から落ちない所までにとどめる
+  World.prototype.bounceFrom = function (P, side) {
+    var b = this.body;
+    b.knock = { dir: -side, left: CFG.KNOCK_DIST, ground: b.grounded ? b.y : null };
+    b.vx = 0;
+    if (b.grounded) { b.vy = -CFG.KNOCK_HOP; b.grounded = false; b.coyote = 0; }
+    b.bounceCool = CFG.BOUNCE_COOL;
+    P.bump = 1;
+    this.stats.bounces++;
+    this.emit('panelBounce', { id: P.id, side: side, x: b.x, y: b.y });
+  };
+
+  // 体の位置 (x, y) の真下に足場があるか
+  World.prototype.supportedAt = function (x, y) {
+    var d = this.sweep(this.bodyAbs(x, y), 1, 0.05, this.rectsForBody());
+    return d < 0.05 - E;
+  };
+
+  World.prototype.stepKnock = function (dt) {
+    var b = this.body, k = b.knock;
+    var dx = k.dir * Math.min(k.left, CFG.KNOCK_SPEED * dt);
+    if (k.ground !== null && !this.supportedAt(b.x + dx, k.ground)) { b.knock = null; return; }
+    var x0 = b.x;
+    this.moveBodyX(dx, 0);
+    k.left -= Math.abs(dx);
+    if (Math.abs(b.x - x0) < Math.abs(dx) - E || k.left <= E) b.knock = null;
+  };
+
+  World.prototype.breakPanel = function (P, contact) {
+    P.broken = true;
+    for (var i = 0; i < P.cells.length; i++) this.grid[P.cells[i][1] * this.W + P.cells[i][0]] = 0;
+    this.stats.breaks++;
+    var b = this.body;
+    b.knock = null;
+    this.emit('panelBreak', {
+      id: P.id, cells: P.cells.map(function (q) { return [q[0], q[1]]; }), color: b.color,
+      side: contact.side, up: contact.up, down: contact.down
+    });
+    // 上に乗っていたブロックは、そのまま落ちる（stepBlocks の重力）
+    this.updateGrounded();
   };
 
   // 押せるブロック：体と違う色のもの（同じ色は触れると合体する／外した直後は押せない）
@@ -620,7 +778,7 @@
       home: b.coreHome, off: { x: b.off.x, y: b.off.y }, bornAt: -1,
       core: sh(b.core), hero: b.hero,
       parts: b.pieces.map(function (p) {
-        return { id: p.id, letter: p.letter, color: p.color, cells: sh(p.cells), off: { x: 0, y: 0 }, home: p.home, at: p.at };
+        return { id: p.id, letter: p.letter, color: p.color, cells: sh(p.cells), off: { x: 0, y: 0 }, home: p.home, at: p.at, hero: !!p.hero };
       })
     };
     var fromX = b.x, fromY = b.y, fromColor = b.color;
@@ -633,7 +791,7 @@
     b.core = T.core || T.cells;
     b.coreId = T.id; b.coreLetter = T.letter; b.coreHome = T.home; b.hero = !!T.hero;
     b.pieces = (T.parts || []).map(function (p) {
-      return { id: p.id, letter: p.letter, color: p.color, cells: p.cells, off: { x: 0, y: 0 }, home: p.home, at: p.at };
+      return { id: p.id, letter: p.letter, color: p.color, cells: p.cells, off: { x: 0, y: 0 }, home: p.home, at: p.at, hero: !!p.hero };
     });
     b.off = { x: T.off.x, y: T.off.y };
     b.airDir = 0; b.jumpBuf = 0; b.coyote = 0; b.pushing = 0;
@@ -798,7 +956,14 @@
         off = { x: c.ex, y: c.ey };
       }
       this.blocks.splice(this.blocks.indexOf(B), 1);
-      b.pieces.push({ id: B.id, letter: B.letter, color: B.color, cells: c.nrel, off: off, home: B.home, at: this.time });
+      // もと体だったブロック（目を持っていたかたまり）は、くっついた順の1つずつに戻して取りこむ。
+      // こうすると、はずすときも1つずつはずれ、主人公のブロックも主人公のまま戻ってくる。
+      var parts = B.core ? splitFormerBody(B, c.ix, c.iy, rel)
+        : [{ id: B.id, letter: B.letter, color: B.color, cells: c.nrel, home: B.home, hero: false }];
+      for (var pi = 0; pi < parts.length; pi++) {
+        var pp = parts[pi];
+        b.pieces.push({ id: pp.id, letter: pp.letter, color: pp.color, cells: pp.cells, off: { x: off.x, y: off.y }, home: pp.home, at: this.time, hero: pp.hero });
+      }
       this._relCache = null;
       this.stats.merges++;
       var cx = 0, cy = 0;
@@ -824,7 +989,7 @@
       color: p.color || b.color,
       x: b.x + minx, y: b.y + miny, vy: 0,
       locked: true, armed: false, cooldownUntil: this.time + CFG.DETACH_COOLDOWN,
-      home: p.home, off: { x: p.off.x, y: p.off.y }, bornAt: -1
+      home: p.home, off: { x: p.off.x, y: p.off.y }, bornAt: -1, hero: !!p.hero
     };
     this.blocks.push(B);
     this.stats.detaches++;
@@ -939,7 +1104,8 @@
     World: World,
     parseLevel: parseLevel,
     contactOverlap: contactOverlap,
-    nearContact: nearContact
+    nearContact: nearContact,
+    shapeKey: shapeKey
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = Engine;
