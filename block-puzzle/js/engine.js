@@ -28,7 +28,11 @@
     BLOCK_G: 20,
     BLOCK_MAX_FALL: 10,
     CLEAR_TIME: 2.0,
-    MAX_SNAP: 0.8
+    MAX_SNAP: 0.8,
+    // 拡張（BRIEF2）
+    TRANSFER_GAP: 0.3,    // 乗り移り：これくらい離れていても「隣り合っている」とみなす（5歳向けにゆるめ）
+    TRANSFER_OVERLAP: 0.3,// 乗り移り：隣り合う辺の重なり幅
+    PUSH_SPEED: 3.6       // 違う色のブロックを押しているときの速さ
   };
   CFG.JUMP_V = Math.sqrt(2 * CFG.G_UP * CFG.JUMP_HEIGHT);
 
@@ -66,11 +70,12 @@
       cs.forEach(function (c) { minx = Math.min(minx, c[0]); miny = Math.min(miny, c[1]); });
       blocks.push({
         id: id++, letter: k,
+        color: (def.colors && def.colors[k]) || 'yellow',
         cells: cs.map(function (c) { return [c[0] - minx, c[1] - miny]; }),
         x: minx, y: miny
       });
     });
-    return { W: W, H: H, grid: grid, blocks: blocks, spawn: spawn, goal: goal };
+    return { W: W, H: H, grid: grid, blocks: blocks, spawn: spawn, goal: goal, heroColor: def.heroColor || 'yellow' };
   }
 
   /* ---------- 幾何ユーティリティ ---------- */
@@ -97,6 +102,24 @@
           var ov2 = Math.min(al + 1, bl + 1) - Math.max(al, bl);
           if (ov2 > best) best = ov2;
         }
+      }
+    }
+    return best;
+  }
+
+  // 隣り合っているか（少し離れていてもよい）：辺の重なり幅の最大値を返す
+  function nearContact(a, b, maxGap) {
+    var best = 0;
+    for (var i = 0; i < a.length; i++) {
+      var al = a[i][0], at = a[i][1];
+      for (var j = 0; j < b.length; j++) {
+        var bl = b[j][0], bt = b[j][1];
+        var gx = Math.max(bl - (al + 1), al - (bl + 1));
+        var gy = Math.max(bt - (at + 1), at - (bt + 1));
+        var ovy = Math.min(at + 1, bt + 1) - Math.max(at, bt);
+        var ovx = Math.min(al + 1, bl + 1) - Math.max(al, bl);
+        if (gx >= -CFG.TOUCH && gx <= maxGap && ovy > best) best = ovy;
+        if (gy >= -CFG.TOUCH && gy <= maxGap && ovx > best) best = ovx;
       }
     }
     return best;
@@ -132,15 +155,17 @@
     this.spawn = L.spawn;
     this.blocks = L.blocks.map(function (b) {
       return {
-        id: b.id, letter: b.letter, cells: b.cells, x: b.x, y: b.y, vy: 0,
+        id: b.id, letter: b.letter, color: b.color, cells: b.cells, x: b.x, y: b.y, vy: 0,
         locked: false, armed: true, cooldownUntil: 0,
         home: { x: b.x, y: b.y }, off: { x: 0, y: 0 }, bornAt: -1
       };
     });
+    // 体＝意志のあるブロック。core はもとの形（主人公は1×1）、pieces はあとからくっついた順
     this.body = {
       x: L.spawn.x, y: L.spawn.y, vx: 0, vy: 0,
+      color: L.heroColor, core: [[0, 0]], coreId: 100, coreLetter: 'P', coreHome: { x: L.spawn.x, y: L.spawn.y }, hero: true,
       pieces: [], grounded: false, coyote: 0, jumpBuf: 0, airDir: 0,
-      off: { x: 0, y: 0 }, facing: 1, lastLand: 0
+      off: { x: 0, y: 0 }, facing: 1, lastLand: 0, pushing: 0
     };
     this.time = 0;
     this.events = [];
@@ -149,7 +174,7 @@
     this.clearT = 0;
     this.finished = false;
     this._relCache = null;
-    this.stats = { merges: 0, detaches: 0, respawns: 0, jumps: 0 };
+    this.stats = { merges: 0, detaches: 0, respawns: 0, jumps: 0, transfers: 0, pushes: 0 };
     this.updateGrounded();
   };
 
@@ -168,7 +193,9 @@
 
   World.prototype.bodyRel = function () {
     if (this._relCache) return this._relCache;
-    var rel = [[0, 0]];
+    var core = this.body.core;
+    var rel = [];
+    for (var c = 0; c < core.length; c++) rel.push(core[c]);
     var ps = this.body.pieces;
     for (var i = 0; i < ps.length; i++) for (var j = 0; j < ps[i].cells.length; j++) rel.push(ps[i].cells[j]);
     this._relCache = rel;
@@ -337,6 +364,8 @@
     var b = this.body;
 
     if (input.detach) this.detach();
+    if (input.tap) this.tapAt(input.tap.x, input.tap.y);
+    if (input.transfer) this.transferNext();
 
     // 横移動の意図（指を離した空中では向きを保つ）
     var dir = input.dir || 0;
@@ -345,7 +374,7 @@
     else { dir = 0; b.airDir = 0; }
     if (dir !== 0) b.facing = dir;
 
-    var target = dir * CFG.MOVE_SPEED;
+    var target = dir * (b.pushing > 0 ? CFG.PUSH_SPEED : CFG.MOVE_SPEED);
     var acc = b.grounded ? (dir !== 0 ? CFG.ACCEL_GROUND : CFG.DECEL_GROUND) : CFG.ACCEL_AIR;
     b.vx = approach(b.vx, target, acc * dt);
 
@@ -392,10 +421,25 @@
     var s = dx > 0 ? 1 : -1;
     var rects = this.rectsForBody();
     var cells = this.bodyAbs();
-    var allowed = this.sweep(cells, 0, dx, rects);
+    var info = {};
+    var allowed = this.sweep(cells, 0, dx, rects, info);
+    var pushed = false;
+
+    // 違う色のブロックは押して動かせる（押している向きに入力があるとき）
+    if (Math.abs(allowed) < Math.abs(dx) - E && dir === s && info.hit && typeof info.hit === 'object' &&
+        info.rectLimit <= info.tileLimit && this.pushable(info.hit)) {
+      var moved = this.pushBlockX(info.hit, s, Math.abs(dx) - Math.abs(allowed), 0);
+      if (moved > E) {
+        rects = this.rectsForBody();
+        allowed = this.sweep(cells, 0, dx, rects);
+        b.pushing = 0.12; // 押している間は少しゆっくり歩く（step で速さを抑える）
+        this.stats.pushes++;
+        pushed = true;
+      }
+    }
 
     // 段差の自動よじのぼり（高さ2以上の体・接地中・進行方向に入力あり）
-    if (b.grounded && dir === s && this.bodyBounds().h >= 2) {
+    if (!pushed && b.grounded && dir === s && this.bodyBounds().h >= 2) {
       var look = Math.abs(dx) + CFG.STEP_LOOKAHEAD;
       var cur = Math.abs(this.sweep(cells, 0, s * look, rects));
       if (cur < look - E) {
@@ -471,6 +515,151 @@
       if (dy < 0) this.emit('bonk', { x: b.x, y: b.y });
       b.vy = 0;
     }
+  };
+
+  // 押せるブロック：体と違う色のもの（同じ色は触れると合体する／外した直後は押せない）
+  World.prototype.pushable = function (B) {
+    return B && B.color !== this.body.color;
+  };
+
+  // ブロックを横に押す（押した先に別のブロックがあれば、それも押す）。動いた量を返す
+  World.prototype.pushBlockX = function (B, s, amount, depth) {
+    if (depth > 4 || amount <= E) return 0;
+    var bc = this.blockAbs(B);
+    var info = {};
+    var rects = this.rectsForBlock(B, true);
+    var got = Math.abs(this.sweep(bc, 0, s * amount, rects, info));
+    if (got < amount - E && info.hit && typeof info.hit === 'object' && info.rectLimit <= info.tileLimit) {
+      this.pushBlockX(info.hit, s, amount - got, depth + 1);
+      rects = this.rectsForBlock(B, true);
+      got = Math.abs(this.sweep(bc, 0, s * amount, rects));
+    }
+    if (got > E) B.x += s * got;
+    return got;
+  };
+
+  /* ---------- 意志の移動（乗り移り） ---------- */
+  // 乗り移れる相手：違う色で、今の体と隣り合っているブロック
+  World.prototype.canTransferTo = function (B) {
+    if (this.state !== 'play' || !B || B.color === this.body.color) return false;
+    return nearContact(this.bodyAbs(), this.blockAbs(B), CFG.TRANSFER_GAP) >= CFG.TRANSFER_OVERLAP;
+  };
+
+  World.prototype.transferTargets = function () {
+    var out = [];
+    for (var i = 0; i < this.blocks.length; i++) if (this.canTransferTo(this.blocks[i])) out.push(this.blocks[i]);
+    return out;
+  };
+
+  // (x, y)［マス単位］をタップしたとき、いちばん近いブロック（少し外側も拾う）
+  World.prototype.blockAt = function (x, y, pad) {
+    var best = null, bestD = Infinity;
+    for (var i = 0; i < this.blocks.length; i++) {
+      var bc = this.blockAbs(this.blocks[i]);
+      for (var k = 0; k < bc.length; k++) {
+        var dx = Math.max(bc[k][0] - x, 0, x - (bc[k][0] + 1));
+        var dy = Math.max(bc[k][1] - y, 0, y - (bc[k][1] + 1));
+        var d = Math.sqrt(dx * dx + dy * dy);
+        if (d <= pad && d < bestD) { bestD = d; best = this.blocks[i]; }
+      }
+    }
+    return best;
+  };
+
+  // タップの位置から乗り移り先を選ぶ。乗り移れる相手を少しひいきする
+  World.prototype.tapTarget = function (x, y) {
+    var pad = 0.6;
+    var ts = this.transferTargets();
+    var best = null, bestD = Infinity;
+    for (var i = 0; i < ts.length; i++) {
+      var bc = this.blockAbs(ts[i]);
+      for (var k = 0; k < bc.length; k++) {
+        var dx = Math.max(bc[k][0] - x, 0, x - (bc[k][0] + 1));
+        var dy = Math.max(bc[k][1] - y, 0, y - (bc[k][1] + 1));
+        var d = Math.sqrt(dx * dx + dy * dy);
+        if (d <= pad && d < bestD) { bestD = d; best = ts[i]; }
+      }
+    }
+    return best;
+  };
+
+  World.prototype.tapAt = function (x, y) {
+    if (this.state !== 'play') return false;
+    var T = this.tapTarget(x, y);
+    if (T) return this.transfer(T);
+    var B = this.blockAt(x, y, 0.3);
+    if (B) this.emit('notransfer', { id: B.id, x: B.x, y: B.y, same: B.color === this.body.color });
+    return false;
+  };
+
+  // キーボード補助：向いている側を優先して、乗り移れる相手に移る（何度も押すと順に回る）
+  World.prototype.transferNext = function () {
+    var ts = this.transferTargets();
+    if (!ts.length) { this.emit('notransfer', { id: -1, x: this.body.x, y: this.body.y }); return false; }
+    var b = this.body, bb = this.bodyBounds();
+    var cx = b.x + (bb.minx + bb.maxx + 1) / 2, f = b.facing;
+    ts.sort(function (p, q) {
+      var px = (p.x + 0.5 - cx) * f, qx = (q.x + 0.5 - cx) * f;
+      return (px >= 0 ? 0 : 1) - (qx >= 0 ? 0 : 1) || Math.abs(px) - Math.abs(qx);
+    });
+    return this.transfer(ts[0]);
+  };
+
+  World.prototype.transfer = function (T) {
+    if (!this.canTransferTo(T)) return false;
+    var b = this.body;
+    var rel = this.bodyRel();
+    var minx = Infinity, miny = Infinity;
+    for (var i = 0; i < rel.length; i++) { minx = Math.min(minx, rel[i][0]); miny = Math.min(miny, rel[i][1]); }
+    var sh = function (cs) { return cs.map(function (c) { return [c[0] - minx, c[1] - miny]; }); };
+    // 今の体は、目なしのブロックとして残る（形とくっついた順番を覚えておく）
+    var O = {
+      id: b.coreId, letter: b.coreLetter, color: b.color,
+      cells: sh(rel), x: b.x + minx, y: b.y + miny, vy: Math.max(0, b.vy),
+      locked: false, armed: true, cooldownUntil: 0,
+      home: b.coreHome, off: { x: b.off.x, y: b.off.y }, bornAt: -1,
+      core: sh(b.core), hero: b.hero,
+      parts: b.pieces.map(function (p) {
+        return { id: p.id, letter: p.letter, color: p.color, cells: sh(p.cells), off: { x: 0, y: 0 }, home: p.home, at: p.at };
+      })
+    };
+    var fromX = b.x, fromY = b.y, fromColor = b.color;
+    // 乗り移り先が新しい体になる
+    this.blocks.splice(this.blocks.indexOf(T), 1);
+    this.blocks.push(O);
+    b.x = T.x; b.y = T.y;
+    b.vx = 0; b.vy = T.vy || 0;
+    b.color = T.color;
+    b.core = T.core || T.cells;
+    b.coreId = T.id; b.coreLetter = T.letter; b.coreHome = T.home; b.hero = !!T.hero;
+    b.pieces = (T.parts || []).map(function (p) {
+      return { id: p.id, letter: p.letter, color: p.color, cells: p.cells, off: { x: 0, y: 0 }, home: p.home, at: p.at };
+    });
+    b.off = { x: T.off.x, y: T.off.y };
+    b.airDir = 0; b.jumpBuf = 0; b.coyote = 0; b.pushing = 0;
+    this._relCache = null;
+    this.stats.transfers++;
+    this.updateGrounded();
+    var bb = this.bodyBounds();
+    this.emit('transfer', {
+      id: T.id, oldId: O.id, color: b.color, fromColor: fromColor,
+      x: b.x + (bb.minx + bb.maxx + 1) / 2, y: b.y + (bb.miny + bb.maxy + 1) / 2, fromX: fromX, fromY: fromY
+    });
+    return true;
+  };
+
+  // 目の位置：もとの形（core）のいちばん下の段の、まん中に近いマス
+  World.prototype.eyeCell = function () {
+    var core = this.body.core;
+    if (core.length === 1) return core[0];
+    var maxy = -Infinity, minx = Infinity, maxx = -Infinity;
+    for (var i = 0; i < core.length; i++) { maxy = Math.max(maxy, core[i][1]); minx = Math.min(minx, core[i][0]); maxx = Math.max(maxx, core[i][0]); }
+    var mid = (minx + maxx) / 2, best = null;
+    for (var j = 0; j < core.length; j++) {
+      if (core[j][1] !== maxy) continue;
+      if (!best || Math.abs(core[j][0] - mid) < Math.abs(best[0] - mid) - 1e-9) best = core[j];
+    }
+    return best;
   };
 
   // 体（または下のブロック）の真上にあるブロックを押し上げる
@@ -561,7 +750,7 @@
       var best = null, bestOv = 0;
       for (var i = 0; i < this.blocks.length; i++) {
         var B = this.blocks[i];
-        if (!B.armed || failed.indexOf(B) >= 0) continue;
+        if (!B.armed || failed.indexOf(B) >= 0 || B.color !== this.body.color) continue;
         var ov = contactOverlap(ba, this.blockAbs(B));
         if (ov >= CFG.MERGE_OVERLAP && ov > bestOv) { bestOv = ov; best = B; }
       }
@@ -609,7 +798,7 @@
         off = { x: c.ex, y: c.ey };
       }
       this.blocks.splice(this.blocks.indexOf(B), 1);
-      b.pieces.push({ id: B.id, letter: B.letter, cells: c.nrel, off: off, home: B.home, at: this.time });
+      b.pieces.push({ id: B.id, letter: B.letter, color: B.color, cells: c.nrel, off: off, home: B.home, at: this.time });
       this._relCache = null;
       this.stats.merges++;
       var cx = 0, cy = 0;
@@ -632,6 +821,7 @@
     var B = {
       id: p.id, letter: p.letter,
       cells: p.cells.map(function (c) { return [c[0] - minx, c[1] - miny]; }),
+      color: p.color || b.color,
       x: b.x + minx, y: b.y + miny, vy: 0,
       locked: true, armed: false, cooldownUntil: this.time + CFG.DETACH_COOLDOWN,
       home: p.home, off: { x: p.off.x, y: p.off.y }, bornAt: -1
@@ -720,6 +910,7 @@
   World.prototype.decayOffsets = function (dt) {
     var k = Math.exp(-dt * 18);
     var b = this.body;
+    if (b.pushing > 0) b.pushing = Math.max(0, b.pushing - dt);
     b.off.x *= k; b.off.y *= k;
     if (Math.abs(b.off.x) < 1e-3) b.off.x = 0;
     if (Math.abs(b.off.y) < 1e-3) b.off.y = 0;
@@ -747,7 +938,8 @@
     CFG: CFG,
     World: World,
     parseLevel: parseLevel,
-    contactOverlap: contactOverlap
+    contactOverlap: contactOverlap,
+    nearContact: nearContact
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = Engine;
