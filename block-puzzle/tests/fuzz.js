@@ -70,8 +70,28 @@ LEVELS.forEach(function (def) {
         }
         if (r() < 0.004) input.transfer = true;
       }
+      var unbroken0 = w.panels.filter(function (P) { return !P.broken; }).length;
+      var det0 = w.stats.detaches, resp0 = w.stats.respawns;
       w.step(DT, input);
-      w.drainEvents();
+      var evs = w.drainEvents();
+      if (w.panels.length) {
+        // 第3拡張の不変条件：パネルは型と同じ形のときだけ壊れる／壊れたパネルは面をやり直すまで戻らない／
+        // 跳ね返りで体がくずれたり、落ちたりしない
+        var key = Engine.shapeKey(w.bodyRel()), pmsg = null;
+        evs.forEach(function (e) {
+          if (e.type === 'panelBreak') {
+            var P = w.panels.filter(function (q) { return q.id === e.id; })[0];
+            if (!P || P.mold.key !== key) pmsg = 'WRONG-SHAPE BREAK panel ' + e.id + ' body ' + key;
+          }
+          // 跳ね返りだけで、ブロックがはずれたり（はずす操作なしに）、落ちてやり直しになったりしない
+          if (e.type === 'panelBounce' && ((w.stats.detaches !== det0 && !input.detach) || w.stats.respawns !== resp0)) pmsg = 'BOUNCE BROKE THE BODY';
+        });
+        if (!w.finished && w.panels.filter(function (P) { return !P.broken; }).length > unbroken0) pmsg = 'PANEL RESTORED DURING PLAY';
+        w.panels.forEach(function (P) {
+          P.cells.forEach(function (c) { if ((w.grid[c[1] * w.W + c[0]] === 2) === P.broken) pmsg = 'PANEL GRID MISMATCH ' + P.id; });
+        });
+        if (pmsg) { console.log(pmsg + ' L' + def.id + ' seed' + seed + ' t=' + w.time.toFixed(2)); problems++; break; }
+      }
       if (w.finished) { stats.clears++; w.reset(); continue; }
 
       var b = w.body;
@@ -96,13 +116,16 @@ LEVELS.forEach(function (def) {
         var msg = null;
         if (totalCells(w) !== cells0) msg = 'CELL COUNT ' + totalCells(w) + ' != ' + cells0;
         b.pieces.forEach(function (pc) { if (pc.color !== b.color) msg = 'PIECE COLOR ' + pc.color + ' on ' + b.color + ' body'; });
-        var heroes = (b.hero ? 1 : 0) + w.blocks.filter(function (B) { return B.hero; }).length;
+        var heroes = (b.hero ? 1 : 0) + w.blocks.filter(function (B) { return B.hero; }).length +
+          b.pieces.filter(function (pc) { return pc.hero; }).length +
+          w.blocks.reduce(function (n, B) { return n + (B.parts || []).filter(function (pc) { return pc.hero; }).length; }, 0);
         if (heroes !== 1) msg = 'HERO COUNT ' + heroes;
         if (msg) { console.log(msg + ' L' + def.id + ' seed' + seed + ' t=' + w.time.toFixed(2)); problems++; break; }
       }
     }
     console.log('L' + def.id + ' seed' + seed + ': ok  (merges=' + w.stats.merges + ' detaches=' + w.stats.detaches + ' respawns=' + w.stats.respawns +
-      (colorful ? ' transfers=' + w.stats.transfers + ' pushes=' + w.stats.pushes : '') + ' clears=' + stats.clears + ')');
+      (colorful ? ' transfers=' + w.stats.transfers + ' pushes=' + w.stats.pushes : '') +
+      (w.panels.length ? ' breaks=' + w.stats.breaks + ' bounces=' + w.stats.bounces : '') + ' clears=' + stats.clears + ')');
   }
 });
 console.log(problems === 0 ? '\nFUZZ OK' : '\n' + problems + ' PROBLEMS');
