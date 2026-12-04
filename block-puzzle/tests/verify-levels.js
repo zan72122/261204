@@ -19,6 +19,8 @@ var X = { transfer: true };
 var T = function (x, y) { return { tap: [x, y] }; };
 var canTransferTo = function (letter) { return function (w) { return w.transferTargets().some(function (B) { return B.letter === letter; }); }; };
 var onLedge10 = function (w) { return w.body.y <= 9.01 && w.body.grounded; };
+// 第4拡張：その位置に立っているか
+var at = function (x0, x1, y) { return function (w) { return w.body.grounded && w.body.x >= x0 && w.body.x <= x1 && Math.abs(w.body.y - y) < 0.05; }; };
 
 var cases = [
   // ---- 第1面 ----
@@ -191,7 +193,62 @@ var cases = [
     check: function (w) { return w.stats.breaks === 1 && broken(w, '1') && !broken(w, '2') && w.stats.bounces >= 1; } },
   { level: 13, name: 'yellow 1x1 (a detached) only bounces at panel 1', expect: false,
     script: [until(1, pieces(1), 'get a', 3), D, W(0.2), J(1), R(0.4), W(0.6), R(3)],
-    check: function (w) { return w.stats.breaks === 0 && !broken(w, '1') && w.stats.bounces >= 1; } }
+    check: function (w) { return w.stats.breaks === 0 && !broken(w, '1') && w.stats.bounces >= 1; } },
+
+  // ---- 第14面 シーソー（重さ＝マス数。重い側が下がる。右の座席は地面についている） ----
+  { level: 14, name: 'solution: push blue (2) onto the left seat, hop to the fulcrum, hop onto the raised right seat, chimney', expect: true,
+    script: [R(3), W(2.2), J(1), until(1, at(9.6, 10.4, 10), 'on fulcrum', 2), W(0.1), J(1), until(1, at(10.5, 16, 8), 'on raised seat', 2),
+      until(1, function (w) { return w.body.x >= 15.99; }, 'chimney', 3), J(1), R(1.5)],
+    check: function (w) { return w.seesaw.d > 1.99 && w.seesaw.wl === 2; } },
+  { level: 14, name: 'simple taps: right, jump, right, jump, right, jump', expect: true,
+    script: [R(3), W(2.2), J(1), R(0.6), W(0.3), J(1), R(2), J(1), R(1.5)] },
+  { level: 14, name: 'hero alone on the right seat: it stays on the ground (right is heavier), chimney too high', expect: false,
+    script: [J(1), R(0.4), W(0.5), R(4), W(2), J(0), W(0.3), R(1), J(1), R(1)],
+    check: function (w) { return Math.abs(w.seesaw.d) < 1e-6; } },
+  { level: 14, name: 'pushing blue onto the left seat tilts it down, slowly (still moving 1s after it starts), then all the way (2)', expect: false,
+    script: [until(1, function (w) { return w.seesaw.d > 0.001; }, 'starts tilting', 4), W(1.0),
+      function (w) { w._mid = w.seesaw.d; return W(2.5); }],
+    check: function (w) { return w._mid > 0.1 && w._mid < 1.9 && w.seesaw.d > 1.999 && w.seesaw.wl >= 2; } },
+
+  // ---- 第15面 おもり（重さスイッチ：重さ2で扉が開く） ----
+  { level: 15, name: 'solution: stand on the plate, detach 2 (weights stay), hero walks through the open door', expect: true,
+    script: [until(1, function (w) { return w.body.x >= 8.3; }, 'on plate', 3), W(0.5), D, W(0.2), D, W(0.2), R(4)],
+    check: function (w) { return w.sw.active && w.sw.weight === 2 && w.stats.gates === 1; } },
+  { level: 15, name: 'whole body opens the door, but it closes when the body steps off', expect: false,
+    script: [until(1, function (w) { return w.body.x >= 8.3; }, 'on plate', 3), W(0.8), R(4)],
+    check: function (w) { return w.stats.gates === 1 && w.gates[0].solid && !w.sw.active; } },
+  { level: 15, name: 'leaving only 1 is not enough (plate half down, door stays shut)', expect: false,
+    script: [until(1, function (w) { return w.body.x >= 8.3; }, 'on plate', 3), W(0.5), D, W(0.2), R(4)],
+    check: function (w) { return w.sw.weight === 1 && w.gates[0].solid && Math.abs(w.sw.plate.off - w.sw.depth / 2) < 1e-6; } },
+  { level: 15, name: 'hero alone on the plate (1 of 2): sinks halfway, door shut', expect: false,
+    script: [W(0.1), D, W(0.1), D, W(0.1), R(1.0), W(1.0), function (w) { w._half = w.sw.plate.off; return R(4); }],
+    check: function (w) { return w.stats.gates === 0 && Math.abs(w._half - w.sw.depth / 2) < 1e-6; } },
+
+  // ---- 第16面 かぜ（重さ3より軽いと流される） ----
+  { level: 16, name: 'solution: walk right; the wind blows b to us; with 3 we walk through', expect: true,
+    script: [R(1), W(0.2), R(12)], check: function (w) { return w.bodyRel().length === 3; } },
+  { level: 16, name: 'without b (weight 2) the wind pushes us back', expect: false, mapEdit: { b: '.' },
+    script: [R(14)], check: function (w) { return w.body.x < 7.5; } },
+
+  // ---- 第17面 のこす（重さスイッチ3＋乗り移り＋型） ----
+  { level: 17, name: 'solution: yellow 3 stops on the plate (blue blocks), tap blue, blue hops the bump, door, panel', expect: true,
+    script: [R(2), W(1.0), X, W(0.2), J(1), R(0.5), W(0.4), R(6)],
+    check: function (w) { return w.body.color === 'blue' && w.sw.weight === 3 && w.stats.breaks === 1; } },
+  { level: 17, name: 'yellow 3 jumps over blue: nothing on the plate, door stays shut', expect: false,
+    script: [R(2), W(0.3), J(1), R(0.6), W(0.5), R(4)], check: function (w) { return w.body.x > 9 && w.gates[0].solid && !w.sw.active && w.sw.weight === 0; } },
+
+  // ---- 第18面 ぜんぶ（風・重さスイッチ・シーソー） ----
+  { level: 18, name: 'solution A (lift): wind blows us to yellow 2, leave it on the plate, wait on the right seat, blue drops on the left, ride up', expect: true,
+    script: [L(2.5), until(1, function (w) { return w.body.x >= 7.2; }, 'to plate', 3), W(0.3), D, W(0.3),
+      until(1, function (w) { return w.body.x >= 15.9; }, 'left seat end', 4), J(1), R(0.6), until(1, function (w) { return w.body.x >= 21.99; }, 'chimney', 3),
+      until(0, function (w) { return w.seesaw.d > 1.99; }, 'lifted', 10), J(0), W(0.3), L(2)],
+    check: function (w) { return w.seesaw.wl === 2 && w.sw.active; } },
+  { level: 18, name: 'solution B (late): wait for blue to drop first, then hop onto the raised right seat', expect: true,
+    script: [L(2.5), until(1, function (w) { return w.body.x >= 7.2; }, 'to plate', 3), W(0.3), D, W(0.3), R(0.4),
+      until(0, function (w) { return w.seesaw.d > 1.99; }, 'blue dropped', 12), R(0.9), J(1), R(0.3), until(1, at(16.6, 17.4, 9), 'on fulcrum', 3),
+      W(0.1), J(1), until(1, at(17.5, 22, 7), 'on raised seat', 2), until(1, function (w) { return w.body.x >= 21.99; }, 'chimney', 3), J(0), W(0.3), L(2)] },
+  { level: 18, name: 'hero alone cannot cross the wind to the plate', expect: false,
+    script: [L(3), D, L(3)], mapEdit: { a: '.' }, check: function (w) { return !w.sw.active && w.gates[0].solid; } }
 ];
 function broken(w, id) { return w.panels.some(function (P) { return P.id === id && P.broken; }); }
 
@@ -210,6 +267,11 @@ cases.forEach(function (c) {
         return (o >= 'a' && o <= 'z') ? (c.fill || '#') : ch;
       }).join('');
     });
+  }
+  if (c.mapEdit) {
+    // 比較実験用：指定の文字を置きかえる（例：おもりのブロックを取り除く）
+    def = JSON.parse(JSON.stringify(def));
+    def.map = def.map.map(function (row) { return row.split('').map(function (ch) { return c.mapEdit[ch] !== undefined ? c.mapEdit[ch] : ch; }).join(''); });
   }
   var res = sim.run(def, c.script);
   var ok = res.cleared === c.expect && (!c.check || !!c.check(res.world));
@@ -277,6 +339,52 @@ cases.forEach(function (c) {
     if (!ok) failures++;
     console.log((ok ? 'PASS' : 'FAIL') + '  L' + level + '  random play: every panel break had the matching shape  (150 runs x 40s, breaks=' + breaks +
       ', wrong-shape breaks=' + wrong + ', bounces=' + bounces + ', clears=' + clears + ')' + (bad.length ? ' ' + bad.slice(0, 5).join(',') : ''));
+  });
+})();
+
+// ===== 第4拡張：でたらめ操作で、重さが足りないのに先へ進めることはない =====
+// おもりを取り除いた面は一度もクリアできない。そのままの面でクリアできたときは、必ず重さが足りている。
+(function () {
+  var Engine = require('../js/engine.js');
+  function rng(seed) { var s = seed >>> 0; return function () { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; }
+  function edit(def, del) {
+    if (!del) return def;
+    def = JSON.parse(JSON.stringify(def));
+    def.map = def.map.map(function (row) { return row.split('').map(function (ch) { return del.indexOf(ch) >= 0 ? '.' : ch; }).join(''); });
+    return def;
+  }
+  function search(level, del, seeds, okAtClear) {
+    var def = edit(LEVELS[level - 1], del), clears = 0, bad = 0, DT = 1 / 120;
+    for (var seed = 1; seed <= seeds; seed++) {
+      var r = rng(seed * 32452843 + level), w = new Engine.World(def);
+      var dir = 0, held = false, hold = 0;
+      for (var i = 0; i < 40 / DT; i++) {
+        if (hold <= 0) { var p = r(); dir = p < 0.4 ? -1 : p < 0.85 ? 1 : 0; held = r() < 0.9; hold = 0.1 + r() * 1.5; }
+        hold -= DT;
+        w.step(DT, { dir: dir, held: held, jump: r() < 0.03, detach: r() < 0.004, transfer: r() < 0.01 });
+        w.drainEvents();
+        if (w.state === 'clear') { clears++; if (okAtClear && !okAtClear(w)) bad++; break; }
+      }
+    }
+    return { clears: clears, bad: bad };
+  }
+  var checks = [
+    [14, 'b', 'no blue weight: the right seat never rises', null],
+    [14, '', 'every clear had the blue weight (2) on the left seat', function (w) { return w.seesaw.wl >= 2 && w.seesaw.d > 1.9; }],
+    [15, 'a', 'only 2 yellow in all: cannot leave 2 and still pass', null],
+    [15, '', 'every clear had weight 2 on the plate', function (w) { return w.sw.weight >= 2 && w.sw.active; }],
+    [16, 'b', 'weight 2 never crosses the wind', null],
+    [17, 'c', 'no blue: nobody is left to walk through', null],
+    [17, '', 'every clear had weight 3 on the plate', function (w) { return w.sw.weight >= 3 && w.sw.active; }],
+    [18, 'a', 'no yellow 2: the hero never crosses the wind to the plate', null],
+    [18, 'b', 'no blue weight: the seesaw never lifts the hero', null],
+    [18, '', 'every clear had the blue weight on the left seat and the plate pressed', function (w) { return w.seesaw.wl >= 2 && w.sw.active; }]
+  ];
+  checks.forEach(function (q) {
+    var res = search(q[0], q[1], 150, q[3]);
+    var ok = q[3] ? res.bad === 0 : res.clears === 0;
+    if (!ok) failures++;
+    console.log((ok ? 'PASS' : 'FAIL') + '  L' + q[0] + '  random play: ' + q[2] + '  (150 runs x 40s, clears=' + res.clears + (q[3] ? ', bad=' + res.bad : '') + ')');
   });
 })();
 

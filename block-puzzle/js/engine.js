@@ -38,7 +38,16 @@
     KNOCK_DIST: 0.5,      // 形が違うときの跳ね返り（マス）
     KNOCK_SPEED: 4.5,     // 跳ね返りの速さ（マス/秒）
     KNOCK_HOP: 3.2,       // 跳ね返りの小さな跳ね（上向きの速さ）。高さ約0.25マス
-    BOUNCE_COOL: 0.6      // 跳ね返りのあと、次の跳ね返りまでの間（暴走しないように）
+    BOUNCE_COOL: 0.6,     // 跳ね返りのあと、次の跳ね返りまでの間（暴走しないように）
+    // 第4拡張（BRIEF4）：重さ（重さ＝マス数）
+    SEESAW_RANGE: 1,      // シーソーの座席が上下に動く幅（つり合うと床と同じ高さ、重い側は1マス下がり、軽い側は1マス上がる）
+    SEESAW_SPEED: 1.1,    // 座席が動く最高の速さ（マス/秒）。ゆっくり
+    SEESAW_ACC: 3.5,      // 動き始め・止まり際のなめらかさ（マス/秒²）
+    PLATE_DEPTH: 0.25,    // 重さスイッチが沈む深さ（重さに比例して沈み、決まった重さで底まで）
+    PLATE_SPEED: 1.2,     // スイッチが沈む・戻る速さ（マス/秒）
+    WIND_SPEED: 2.2,      // 風で流される速さ（マス/秒）。速すぎない
+    WIND_AGAINST: 1.2,    // 軽い体が風に向かって歩くときの最高の速さ（風より遅いので、少しずつ流される）
+    STEP_SMALL: 0.4       // 重さの面だけ：この高さまでの小さな段差は歩いて乗りこえる（沈んだスイッチ・動く座席のふち）
   };
   CFG.JUMP_V = Math.sqrt(2 * CFG.G_UP * CFG.JUMP_HEIGHT);
 
@@ -62,12 +71,16 @@
   // 記号: '#' 壁 / '.' 空 / 'P' 主人公 / 'G' 緑ゴール / 英小文字 ブロック（同じ文字は同じブロック）
   // 第3拡張： 数字 '1'〜'9' 壁パネル（同じ数字は同じ1枚） / 英大文字（P・G 以外）型のマス（空きマスとして扱う）
   //           def.molds = { 型の文字: 'パネルの数字' } で、型とパネルを対にする
+  // 第4拡張： '<' シーソーの左の座席 / '>' 右の座席（つり合ったときの位置） / '^' シーソーの支点（固い）
+  //           '_' 重さスイッチの板 / '|' 扉（スイッチが押されている間だけ開く）
+  //           def.seesaw = { range }、def.switch = { need: 必要な重さ }、def.wind = [{ x0, y0, x1, y1, dir, min }]
   function parseLevel(def) {
     var rows = def.map;
     var H = rows.length, W = rows[0].length;
     var grid = new Uint8Array(W * H);
     var pieceCells = {};
     var panelCells = {}, moldCells = {};
+    var panL = [], panR = [], pivot = null, plate = [], gates = [];
     var spawn = null, goal = null;
     for (var y = 0; y < H; y++) {
       if (rows[y].length !== W) throw new Error('level ' + def.id + ': row ' + y + ' has width ' + rows[y].length + ' (expected ' + W + ')');
@@ -79,6 +92,11 @@
         else if (ch >= 'a' && ch <= 'z') (pieceCells[ch] = pieceCells[ch] || []).push([x, y]);
         else if (ch >= '1' && ch <= '9') { grid[y * W + x] = 2; (panelCells[ch] = panelCells[ch] || []).push([x, y]); }
         else if (ch >= 'A' && ch <= 'Z') (moldCells[ch] = moldCells[ch] || []).push([x, y]);
+        else if (ch === '<') panL.push([x, y]);
+        else if (ch === '>') panR.push([x, y]);
+        else if (ch === '^') { grid[y * W + x] = 4; pivot = { x: x, y: y }; }
+        else if (ch === '_') plate.push([x, y]);
+        else if (ch === '|') { grid[y * W + x] = 3; gates.push([x, y]); }
         else if (ch !== '.') throw new Error('level ' + def.id + ': unknown char ' + ch);
       }
     }
@@ -109,7 +127,13 @@
       if (!mold) throw new Error('level ' + def.id + ': panel ' + k + ' has no mold');
       panels.push({ id: k, cells: panelCells[k], mold: mold });
     });
-    return { W: W, H: H, grid: grid, blocks: blocks, spawn: spawn, goal: goal, heroColor: def.heroColor || 'yellow', panels: panels };
+    if ((panL.length || panR.length) && (!panL.length || !panR.length || !pivot)) throw new Error('level ' + def.id + ': seesaw needs < > ^');
+    if (plate.length && !(def.switch && def.switch.need > 0)) throw new Error('level ' + def.id + ': switch needs def.switch.need');
+    if (gates.length && !plate.length) throw new Error('level ' + def.id + ': door needs a switch');
+    return {
+      W: W, H: H, grid: grid, blocks: blocks, spawn: spawn, goal: goal, heroColor: def.heroColor || 'yellow', panels: panels,
+      seesaw: panL.length ? { left: panL, right: panR, pivot: pivot } : null, plate: plate.length ? plate : null, gates: gates
+    };
   }
 
   /* ---------- 幾何ユーティリティ ---------- */
@@ -232,7 +256,29 @@
     this.clearT = 0;
     this.finished = false;
     this._relCache = null;
-    this.stats = { merges: 0, detaches: 0, respawns: 0, jumps: 0, transfers: 0, pushes: 0, breaks: 0, bounces: 0 };
+    this.stats = { merges: 0, detaches: 0, respawns: 0, jumps: 0, transfers: 0, pushes: 0, breaks: 0, bounces: 0, gates: 0 };
+    // 第4拡張：動く床（シーソーの座席・スイッチの板）、扉、風
+    this.platforms = [];
+    this.seesaw = null;
+    if (L.seesaw) {
+      var pl = { kind: 'pan', side: -1, cells: L.seesaw.left, off: 0, ignoreGrid: false };
+      var pr = { kind: 'pan', side: 1, cells: L.seesaw.right, off: 0, ignoreGrid: false };
+      this.seesaw = { left: pl, right: pr, pivot: L.seesaw.pivot, d: 0, v: 0, wl: 0, wr: 0,
+        range: (this.def.seesaw && this.def.seesaw.range) || CFG.SEESAW_RANGE };
+      this.platforms.push(pl, pr);
+    }
+    this.sw = null;
+    if (L.plate) {
+      var pp = { kind: 'plate', cells: L.plate, off: 0, ignoreGrid: true };
+      this.sw = { plate: pp, need: this.def.switch.need, depth: CFG.PLATE_DEPTH, weight: 0, active: false };
+      this.platforms.push(pp);
+    }
+    this.gates = L.gates.length ? [{ cells: L.gates, solid: true }] : [];
+    this.winds = (this.def.wind || []).map(function (z) {
+      return { x0: z.x0, y0: z.y0, x1: z.x1, y1: z.y1, dir: z.dir || 1, min: z.min || 2 };
+    });
+    this.weightMode = !!(this.seesaw || this.sw || this.winds.length);
+    this.body.blown = 0;
     this.updateGrounded();
   };
 
@@ -287,8 +333,22 @@
       if (B === excludeBlock) continue;
       for (var j = 0; j < B.cells.length; j++) out.push([B.x + B.cells[j][0], B.y + B.cells[j][1], B]);
     }
+    this.pushPlatformRects(out, null);
     out.push([this.goal.x, this.goal.y, null]);
     return out;
+  };
+
+  // 動く床のマス（第4拡張）
+  World.prototype.platAbs = function (P) {
+    var off = P.off;
+    return P.cells.map(function (c) { return [c[0], c[1] + off]; });
+  };
+  World.prototype.pushPlatformRects = function (out, except) {
+    for (var i = 0; i < this.platforms.length; i++) {
+      var P = this.platforms[i];
+      if (except && except.indexOf(P) >= 0) continue;
+      for (var j = 0; j < P.cells.length; j++) out.push([P.cells[j][0], P.cells[j][1] + P.off, P]);
+    }
   };
 
   // ブロックから見た障害物（他のブロック・体・ゴール）
@@ -303,19 +363,20 @@
       var ba = this.bodyAbs();
       for (var k = 0; k < ba.length; k++) out.push([ba[k][0], ba[k][1], 'body']);
     }
+    this.pushPlatformRects(out, null);
     out.push([this.goal.x, this.goal.y, null]);
     return out;
   };
 
   // 軸方向の掃引：どこまで動けるか（符号付き）を返す
-  World.prototype.sweep = function (cells, axis, d, rects, info) {
+  World.prototype.sweep = function (cells, axis, d, rects, info, noTiles) {
     if (d === 0) return 0;
     var s = d > 0 ? 1 : -1;
     var limit = Math.abs(d);
     var tileLimit = limit;
     var hit = null;
     var i, c, r, l, t;
-    for (i = 0; i < cells.length; i++) {
+    for (i = 0; i < cells.length && !noTiles; i++) {
       l = cells[i][0]; t = cells[i][1];
       if (axis === 0) {
         var r0 = Math.floor(t + E), r1 = Math.floor(t + 1 - E);
@@ -438,6 +499,18 @@
     if (b.knock) { b.vx = 0; dir = 0; } // 跳ね返り中は横の入力を受けない（短い時間だけ）
     b.bounceCool = Math.max(0, b.bounceCool - dt);
 
+    // 第4拡張：シーソー・スイッチ（乗っているものの重さで動く）と扉
+    if (this.platforms.length) this.stepPlatforms(dt);
+    // 第4拡張：風。決まった重さより軽い体は流される（風に向かって歩いても、風より遅い）
+    var wdx = 0;
+    var wz = this.winds.length ? this.windFor(this.bodyAbs(), this.bodyRel().length) : null;
+    if (wz) {
+      if (b.vx * wz.dir < 0 && Math.abs(b.vx) > CFG.WIND_AGAINST) b.vx = -wz.dir * CFG.WIND_AGAINST;
+      wdx = wz.dir * CFG.WIND_SPEED * dt;
+    }
+    if (!!wz !== !!b.blown) this.emit(wz ? 'windIn' : 'windOut', { x: b.x, y: b.y, dir: wz ? wz.dir : 0 });
+    b.blown = wz ? wz.dir : 0;
+
     // ジャンプ（先行入力＋コヨーテタイム）
     if (input.jump) {
       b.jumpBuf = CFG.JUMP_BUFFER;
@@ -454,7 +527,7 @@
     b.vy = Math.min(b.vy + g * dt, CFG.MAX_FALL);
 
     if (b.knock) this.stepKnock(dt);
-    else this.moveBodyX(b.vx * dt, dir);
+    else this.moveBodyX(b.vx * dt + wdx, dir);
     this._bonked = false;
     this.moveBodyY(b.vy * dt);
 
@@ -464,7 +537,7 @@
     if (b.grounded) {
       b.coyote = CFG.COYOTE;
       if (b.vy > 0) b.vy = 0;
-      if (!was) { b.lastLand = this.time; this.emit('land', { x: b.x, y: b.y, v: impact }); }
+      if (!was) { b.lastLand = this.time; this.emit('land', { x: b.x, y: b.y, v: impact, n: this.bodyRel().length }); }
     } else {
       b.coyote = Math.max(0, b.coyote - dt);
     }
@@ -515,6 +588,24 @@
             cells = up;
             allowed = this.sweep(cells, 0, dx, rects);
             this.emit('step', { x: b.x, y: b.y });
+          }
+        }
+      }
+    }
+
+    // 第4拡張：小さな段差（沈んだスイッチ・動く座席のふち）は歩いて乗りこえる（重さの面だけ）
+    if (this.weightMode && !pushed && b.grounded && Math.abs(allowed) < Math.abs(dx) - E) {
+      var hs = CFG.STEP_SMALL;
+      var upc = this.bodyAbs(b.x, b.y - hs);
+      if (!this.overlaps(upc, rects)) {
+        var a4 = this.sweep(upc, 0, dx, rects);
+        if (Math.abs(a4) > Math.abs(allowed) + E) {
+          var settle = this.sweep(this.bodyAbs(b.x + a4, b.y - hs), 1, hs, rects);
+          if (settle < hs - E) { // 段の上に乗れるときだけ
+            b.off.y += hs - settle;
+            b.y = b.y - hs + settle;
+            allowed = a4;
+            cells = this.bodyAbs();
           }
         }
       }
@@ -578,6 +669,187 @@
       if (dy < 0) { this.emit('bonk', { x: b.x, y: b.y }); this._bonked = true; }
       b.vy = 0;
     }
+  };
+
+  /* ---------- 第4拡張：重さ（重さ＝マス数。色も意志の有無も関係ない） ---------- */
+  World.prototype.objCells = function (o) { return o === this.body ? this.bodyAbs() : this.blockAbs(o); };
+  World.prototype.objWeight = function (o) { return o === this.body ? this.bodyRel().length : o.cells.length; };
+
+  // a のどれかのマスが、s のどれかのマスの上に乗っている（すき間なく接し、横に重なっている）
+  function restsOn(a, s) {
+    for (var i = 0; i < a.length; i++) {
+      for (var j = 0; j < s.length; j++) {
+        if (Math.abs(a[i][1] + 1 - s[j][1]) <= CFG.TOUCH && Math.min(a[i][0] + 1, s[j][0] + 1) - Math.max(a[i][0], s[j][0]) > E) return true;
+      }
+    }
+    return false;
+  }
+
+  // 動く床 P に乗っているもの（直接乗っているもの、その上に積み重なっているもの）
+  World.prototype.ridersOf = function (P) {
+    var objs = [this.body].concat(this.blocks);
+    var cells = objs.map(this.objCells, this);
+    var support = this.platAbs(P), out = [], used = objs.map(function () { return false; });
+    for (var added = true; added;) {
+      added = false;
+      for (var i = 0; i < objs.length; i++) {
+        if (used[i] || !restsOn(cells[i], support)) continue;
+        used[i] = true; out.push(objs[i]); support = support.concat(cells[i]); added = true;
+      }
+    }
+    return out;
+  };
+  World.prototype.weightOf = function (list) {
+    var w = 0;
+    for (var i = 0; i < list.length; i++) w += this.objWeight(list[i]);
+    return w;
+  };
+
+  // except（体・ブロック・動く床）以外の障害物
+  World.prototype.rectsExcept = function (except) {
+    var out = [];
+    if (except.indexOf(this.body) < 0) {
+      var ba = this.bodyAbs();
+      for (var k = 0; k < ba.length; k++) out.push([ba[k][0], ba[k][1], 'body']);
+    }
+    for (var i = 0; i < this.blocks.length; i++) {
+      var B = this.blocks[i];
+      if (except.indexOf(B) >= 0) continue;
+      for (var j = 0; j < B.cells.length; j++) out.push([B.x + B.cells[j][0], B.y + B.cells[j][1], B]);
+    }
+    this.pushPlatformRects(out, except);
+    out.push([this.goal.x, this.goal.y, null]);
+    return out;
+  };
+
+  // 動く床 P（と乗っているもの）を dy だけ動かせる量。押しつぶさない：上がるときは乗っているものの頭の上、
+  // 下がるときは乗っているものが全部ついて来られるところまで（床の外にはみ出して別の所にも乗っていれば、下がれない）
+  World.prototype.platformFreedom = function (P, riders, dy) {
+    var amt = Math.abs(dy), s = dy > 0 ? 1 : -1;
+    var rects = this.rectsExcept(riders.concat([P]));
+    amt = Math.min(amt, Math.abs(this.sweep(this.platAbs(P), 1, s * amt, rects, null, P.ignoreGrid)));
+    for (var i = 0; i < riders.length && amt > E; i++) amt = Math.min(amt, Math.abs(this.sweep(this.objCells(riders[i]), 1, s * amt, rects)));
+    return amt;
+  };
+  World.prototype.applyPlatformMove = function (P, riders, dy) {
+    P.off += dy;
+    for (var i = 0; i < riders.length; i++) {
+      if (riders[i] === this.body) this.body.y += dy;
+      else riders[i].y += dy;
+    }
+  };
+
+  World.prototype.stepPlatforms = function (dt) {
+    // 重さスイッチ：乗っている重さに比例して沈み、決まった重さで底まで沈むと「入」
+    var S = this.sw;
+    if (S) {
+      var rs = this.ridersOf(S.plate), w = this.weightOf(rs);
+      S.weight = w;
+      var target = S.depth * Math.min(1, w / S.need), diff = target - S.plate.off;
+      if (Math.abs(diff) > E) {
+        var dy = (diff > 0 ? 1 : -1) * Math.min(Math.abs(diff), CFG.PLATE_SPEED * dt);
+        var free = this.platformFreedom(S.plate, rs, dy);
+        if (free > E) this.applyPlatformMove(S.plate, rs, (dy > 0 ? 1 : -1) * free);
+      }
+      var active = w >= S.need && S.plate.off >= S.depth - 1e-4;
+      if (active !== S.active) {
+        S.active = active;
+        this.emit(active ? 'switchOn' : 'switchOff', { weight: w, need: S.need });
+      }
+      this.updateGates();
+    }
+    // シーソー：左右の座席に乗っている重さの合計で、重い側が下がる。つり合えば平ら。ゆっくり動く
+    var Q = this.seesaw;
+    if (Q) {
+      var rl = this.ridersOf(Q.left), rr = this.ridersOf(Q.right);
+      Q.wl = this.weightOf(rl); Q.wr = this.weightOf(rr);
+      var tgt = Q.wl > Q.wr ? Q.range : Q.wl < Q.wr ? -Q.range : 0;
+      var dd = tgt - Q.d;
+      var want = dd === 0 ? 0 : (dd > 0 ? 1 : -1) * Math.min(CFG.SEESAW_SPEED, Math.sqrt(2 * CFG.SEESAW_ACC * Math.abs(dd)));
+      Q.v = approach(Q.v, want, CFG.SEESAW_ACC * dt);
+      var st = Q.v * dt;
+      if (Math.abs(st) > Math.abs(dd) || (dd !== 0 && st * dd <= 0 && Math.abs(dd) < 1e-3)) st = dd;
+      if (Math.abs(st) > 1e-9) {
+        var got = this.moveSeesaw(Q, rl, rr, st);
+        if (Math.abs(got) < Math.abs(st) - 1e-9) Q.v = 0; // 何かにつかえたら、そこで止まる（押しつぶさない）
+        Q.d += got;
+        if (Math.abs(tgt - Q.d) < 1e-6 && Math.abs(got) > 0) { Q.v = 0; }
+      }
+      if (tgt !== Q.target) {
+        if (Q.target !== undefined) this.emit('seesaw', { dir: tgt === 0 ? 0 : tgt > 0 ? -1 : 1, wl: Q.wl, wr: Q.wr });
+        Q.target = tgt;
+      }
+    }
+  };
+
+  // シーソーを st だけ動かす（左の座席が st 下がり、右の座席が st 上がる）。両方の座席に乗っているものがあれば動かない
+  World.prototype.moveSeesaw = function (Q, rl, rr, st) {
+    for (var i = 0; i < rl.length; i++) if (rr.indexOf(rl[i]) >= 0) return 0;
+    var down = st > 0 ? Q.left : Q.right, up = st > 0 ? Q.right : Q.left;
+    var rDown = st > 0 ? rl : rr, rUp = st > 0 ? rr : rl;
+    var amt = Math.abs(st);
+    amt = Math.min(amt, this.platformFreedom(down, rDown, amt), this.platformFreedom(up, rUp, -amt));
+    if (amt <= 1e-9) return 0;
+    this.applyPlatformMove(down, rDown, amt);
+    this.applyPlatformMove(up, rUp, -amt);
+    return st > 0 ? amt : -amt;
+  };
+
+  // 扉：スイッチが「入」の間は開く。「切」になったら、扉のマスに何もないのを待って閉まる（はさまない）
+  World.prototype.updateGates = function () {
+    var open = !!(this.sw && this.sw.active);
+    for (var i = 0; i < this.gates.length; i++) {
+      var G = this.gates[i];
+      if (open && G.solid) {
+        G.solid = false;
+        this.setGateGrid(G, 0);
+        this.stats.gates++;
+        this.emit('gateOpen', { cells: G.cells });
+      } else if (!open && !G.solid && this.gateClear(G)) {
+        G.solid = true;
+        this.setGateGrid(G, 3);
+        this.emit('gateClose', { cells: G.cells });
+        this.updateGrounded();
+      }
+    }
+  };
+  World.prototype.setGateGrid = function (G, v) {
+    for (var i = 0; i < G.cells.length; i++) this.grid[G.cells[i][1] * this.W + G.cells[i][0]] = v;
+  };
+  World.prototype.gateClear = function (G) {
+    var rects = [];
+    var ba = this.bodyAbs();
+    for (var k = 0; k < ba.length; k++) rects.push(ba[k]);
+    for (var i = 0; i < this.blocks.length; i++) {
+      var bc = this.blockAbs(this.blocks[i]);
+      for (var j = 0; j < bc.length; j++) rects.push(bc[j]);
+    }
+    for (var p = 0; p < this.platforms.length; p++) rects = rects.concat(this.platAbs(this.platforms[p]));
+    for (var g = 0; g < G.cells.length; g++) {
+      var gx = G.cells[g][0], gy = G.cells[g][1];
+      for (var q = 0; q < rects.length; q++) {
+        var ox = rects[q][0], oy = rects[q][1];
+        if (ox < gx + 1 - E && ox + 1 > gx + E && oy < gy + 1 - E && oy + 1 > gy + E) return false;
+      }
+    }
+    return true;
+  };
+
+  // 風：このマスたち（重さ weight）が流される風の場所。決まった重さ以上なら流されない（null）
+  World.prototype.windFor = function (cells, weight) {
+    for (var i = 0; i < this.winds.length; i++) {
+      var Z = this.winds[i];
+      if (weight >= Z.min) continue;
+      if (this.inZone(cells, Z)) return Z;
+    }
+    return null;
+  };
+  World.prototype.inZone = function (cells, Z) {
+    for (var k = 0; k < cells.length; k++) {
+      var cx = cells[k][0] + 0.5, cy = cells[k][1] + 0.5;
+      if (cx >= Z.x0 && cx < Z.x1 + 1 && cy >= Z.y0 && cy < Z.y1 + 1) return true;
+    }
+    return false;
   };
 
   /* ---------- 第3拡張：型と壁パネル ---------- */
@@ -675,7 +947,7 @@
 
   // 押せるブロック：体と違う色のもの（同じ色は触れると合体する／外した直後は押せない）
   World.prototype.pushable = function (B) {
-    return B && B.color !== this.body.color;
+    return !!B && this.blocks.indexOf(B) >= 0 && B.color !== this.body.color;
   };
 
   // ブロックを横に押す（押した先に別のブロックがあれば、それも押す）。動いた量を返す
@@ -685,7 +957,7 @@
     var info = {};
     var rects = this.rectsForBlock(B, true);
     var got = Math.abs(this.sweep(bc, 0, s * amount, rects, info));
-    if (got < amount - E && info.hit && typeof info.hit === 'object' && info.rectLimit <= info.tileLimit) {
+    if (got < amount - E && info.hit && typeof info.hit === 'object' && this.blocks.indexOf(info.hit) >= 0 && info.rectLimit <= info.tileLimit) {
       this.pushBlockX(info.hit, s, amount - got, depth + 1);
       rects = this.rectsForBlock(B, true);
       got = Math.abs(this.sweep(bc, 0, s * amount, rects));
@@ -860,6 +1132,15 @@
       var B = order[i];
       var rects = this.rectsForBlock(B, true);
       var cells = this.blockAbs(B);
+      // 第4拡張：風は、決まった重さより軽いブロックも流す（重さの決まりは体と同じ）
+      if (this.winds.length) {
+        var wzb = this.windFor(cells, B.cells.length);
+        B.blown = wzb ? wzb.dir : 0;
+        if (wzb) {
+          var ax = this.sweep(cells, 0, wzb.dir * CFG.WIND_SPEED * dt, rects);
+          if (ax !== 0) { B.x += ax; cells = this.blockAbs(B); }
+        }
+      }
       var sup = this.sweep(cells, 1, 0.02, rects);
       var supported = sup < 0.02 - E;
       if (supported && B.vy >= 0) { B.vy = 0; continue; }
@@ -957,7 +1238,7 @@
       // もと体だったブロック（目を持っていたかたまり）は、くっついた順の1つずつに戻して取りこむ。
       // こうすると、はずすときも1つずつはずれ、主人公のブロックも主人公のまま戻ってくる。
       var parts = B.core ? splitFormerBody(B, c.ix, c.iy, rel)
-        : [{ id: B.id, letter: B.letter, color: B.color, cells: c.nrel, home: B.home, hero: false }];
+        : [{ id: B.id, letter: B.letter, color: B.color, cells: c.nrel, home: B.home, hero: !!B.hero }];
       for (var pi = 0; pi < parts.length; pi++) {
         var pp = parts[pi];
         b.pieces.push({ id: pp.id, letter: pp.letter, color: pp.color, cells: pp.cells, off: { x: off.x, y: off.y }, home: pp.home, at: this.time, hero: pp.hero });
