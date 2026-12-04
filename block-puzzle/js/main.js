@@ -23,6 +23,9 @@
     try { root.localStorage.setItem(STORE, JSON.stringify(p)); } catch (e) { /* 保存できなくても遊べる */ }
   }
 
+  // 第3拡張：パネルの破片の色（暗い赤茶・ばら色・青灰色）
+  var C3 = { shard: ['#7d3a3c', '#a2585a', '#8292b4', '#b6c3dd', '#5d2a2e'] };
+
   /* ---------- 演出の状態 ---------- */
   function makeFx() {
     var bubbles = [];
@@ -42,7 +45,9 @@
       eyeMove: null,       // 乗り移りで目が飛んでいくアニメ
       eyePrev: null,       // 直前の目の位置（マス単位）
       hitstop: 0,
-      shake: 0
+      shake: 0,
+      // 第3拡張：パネルの揺れ・形が合ったときの明るさ・型の光・割れた瞬間の白い残像
+      panelBump: {}, panelHot: {}, moldGlow: {}, panelGhosts: []
     };
   }
 
@@ -112,6 +117,7 @@
     fx.edge.a = 0; fx.edge.hold = false; fx.hitstop = 0;
     fx.squashX = fx.squashY = 1; fx.sqVX = fx.sqVY = 0;
     fx.wiggle = {}; fx.eyeMove = null; fx.eyePrev = null;
+    fx.panelBump = {}; fx.panelHot = {}; fx.moldGlow = {}; fx.panelGhosts.length = 0; fx.shake = 0;
     fx.eyes.mood = 'normal'; fx.eyes.moodT = 0;
     fx.hint = null;
     this.hintState = (this.def.hints || []).map(function () { return { t: 0, done: false, seen: 0, wasTrue: false }; });
@@ -245,6 +251,9 @@
     }
     // 拡張：体の色・体の位置・ブロックの位置でしぼる
     if (h.color && w.body.color !== h.color) return false;
+    // 第3拡張：パネルに跳ね返されたあと／体のブロック数の上限
+    if (h.bounced && !(w.stats.bounces > 0)) return false;
+    if (h.maxPieces !== undefined && n > h.maxPieces) return false;
     if (h.minX !== undefined && w.body.x < h.minX) return false;
     if (h.when !== 'pieces' && h.maxX !== undefined && w.body.x > h.maxX) return false;
     if (h.block) {
@@ -315,7 +324,8 @@
         x: x + rand(-(opt.jx || 0), opt.jx || 0), y: y + rand(-(opt.jy || 0), opt.jy || 0),
         vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, g: opt.g || 0, drag: opt.drag || 2,
         age: 0, life: rand(opt.life[0], opt.life[1]), size: rand(opt.size[0], opt.size[1]),
-        color: opt.colors[(Math.random() * opt.colors.length) | 0], kind: opt.kind || 'sq', shrink: opt.shrink !== false
+        color: opt.colors[(Math.random() * opt.colors.length) | 0], kind: opt.kind || 'sq', shrink: opt.shrink !== false,
+        rot: rand(0, Math.PI * 2), vr: opt.spin ? rand(-opt.spin, opt.spin) : 0
       });
     }
     if (P.length > 400) P.splice(0, P.length - 400);
@@ -406,6 +416,44 @@
             speed: [1.5, 5], life: [0.35, 0.7], size: [0.1, 0.2], colors: [tp.hi, tp.base[0], '#ffffff'],
             kind: 'star', drag: 3
           });
+          break;
+        case 'panelBreak':
+          // 第3拡張：パネルが割れる。体が白く光り、画面の縁が体の色に光り、小さい四角の破片が四散する
+          var bp = BP.palette(e.color);
+          Sfx.shatter();
+          fx.bodyFlash = 1;
+          fx.edge.a = 1; fx.edge.rgb = bp.rgb; fx.edge.hold = false;
+          fx.dim = 0.7;
+          fx.hitstop = 0.09;
+          fx.shake = 1;
+          fx.sqVX += 4; fx.sqVY += 4;
+          fx.eyes.mood = 'surprised'; fx.eyes.moodT = 0.25;
+          this.lastProgress = w.time;
+          fx.panelGhosts.push({ cells: e.cells, t: 0 });
+          // 破片は、体から遠ざかる向きへ（横から当たれば横へ、頭の上なら上へ）
+          var ang = e.side ? (e.side > 0 ? 0 : Math.PI) : e.up ? -Math.PI / 2 : e.down ? Math.PI / 2 : -Math.PI / 2;
+          for (var ci = 0; ci < e.cells.length; ci++) {
+            var cx = e.cells[ci][0] + 0.5, cy = e.cells[ci][1] + 0.5;
+            this.burst(cx, cy, 8, { jx: 0.4, jy: 0.4, angle: ang - 0.3, spread: 1.2, speed: [3, 10], life: [0.45, 0.85], size: [0.22, 0.44], colors: C3.shard, kind: 'shard', spin: 9, drag: 2.2, g: 5, shrink: false });
+            this.burst(cx, cy, 3, { jx: 0.4, jy: 0.4, angle: ang - 0.3, spread: 1.25, speed: [3.5, 10], life: [0.35, 0.65], size: [0.34, 0.56], colors: ['#ffffff'], kind: 'edge', spin: 8, drag: 2.4, g: 4, shrink: false });
+          }
+          if (w.panels.every(function (Pn) { return Pn.broken; })) fx.warm = 0.5;
+          break;
+        case 'panelBounce':
+          // 形が違う：ぼよんと跳ね返る。パネルが小さく揺れる
+          Sfx.boing();
+          fx.panelBump[e.id] = 1;
+          if (e.side) { fx.sqVX -= 6; fx.sqVY += 4; } else { fx.sqVX += 3; fx.sqVY -= 4; }
+          fx.eyes.mood = 'surprised'; fx.eyes.moodT = 0.35;
+          var pbb = w.bodyBounds();
+          var hx = e.side > 0 ? w.body.x + pbb.maxx + 1 : e.side < 0 ? w.body.x + pbb.minx : w.body.x + (pbb.minx + pbb.maxx + 1) / 2;
+          var hy = e.side ? w.body.y + (pbb.miny + pbb.maxy + 1) / 2 : w.body.y + pbb.miny;
+          this.burst(hx, hy, 6, { jy: 0.3, angle: e.side ? (e.side > 0 ? Math.PI : 0) : Math.PI / 2, spread: 1, speed: [1, 3], life: [0.2, 0.4], size: [0.06, 0.11], colors: ['rgba(255,190,190,0.9)', '#ffffff'], drag: 5 });
+          break;
+        case 'moldMatch':
+          // 形が型と同じになった：型がそっと光る（まだ壊れない）
+          Sfx.ping();
+          fx.moldGlow[e.id] = 1;
           break;
         case 'notransfer':
           // 乗り移れない（はなれている・同じ色）：そのブロックが小さく揺れる
@@ -515,6 +563,22 @@
       var dr = Math.exp(-dt * p.drag);
       p.vx *= dr; p.vy = p.vy * dr + p.g * dt;
       p.x += p.vx * dt; p.y += p.vy * dt;
+      if (p.vr) p.rot += p.vr * dt;
+      // 破片は壁や床に入ったら、すぐ消える（すり抜けて見えないように。当たり判定はない）
+      if ((p.kind === 'shard' || p.kind === 'edge') && w.grid[Math.floor(p.y) * w.W + Math.floor(p.x)] === 1 && p.age < p.life - 0.06) p.age = p.life - 0.06;
+    }
+
+    // 第3拡張：パネルと型の演出
+    fx.shake = decay(fx.shake, 9);
+    for (var pb in fx.panelBump) { fx.panelBump[pb] = decay(fx.panelBump[pb], 7); if (fx.panelBump[pb] < 0.01) delete fx.panelBump[pb]; }
+    for (var mg in fx.moldGlow) { fx.moldGlow[mg] = decay(fx.moldGlow[mg], 3.5); if (fx.moldGlow[mg] < 0.01) delete fx.moldGlow[mg]; }
+    (w.panels || []).forEach(function (Pn) {
+      var to = Pn.matched && !Pn.broken ? 1 : 0, cur = fx.panelHot[Pn.id] || 0;
+      fx.panelHot[Pn.id] = cur + (to - cur) * Math.min(1, dt * 6);
+    });
+    for (var gi = fx.panelGhosts.length - 1; gi >= 0; gi--) {
+      fx.panelGhosts[gi].t += dt;
+      if (fx.panelGhosts[gi].t > 0.3) fx.panelGhosts.splice(gi, 1);
     }
 
     // 泡
