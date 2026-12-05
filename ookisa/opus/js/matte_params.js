@@ -24,7 +24,7 @@ export const MATTE = {
   house: { y0: 0.9 },
   icecream: { zones: [Z([0.3, 0.74, 1, 1], { s: 0.07, white: 228 }), Z([0, 0.86, 0.3, 1], { s: 0.12, white: 228 })] },
   man: { t: 238, floor: 0.94 },
-  pool: { none: true },
+  pool: { none: true, feather: [0.04, 0, 0.12, 0.06], rowFrac: 0 },
   pudding: { zones: [Z([0, 0.4, 1, 1], { t: 110, s: 0.08, white: 236, dark: 140, ell: [0.5, 0.625, 0.492, 0.218] })] },
   rocket: { rowFrac: 0.01, zones: [Z([0.73, 0.5, 1, 1], { white: 236 }), Z([0, 0.985, 1, 1], { white: 236 })] },
   shinkansen: { y0: 0.85, t: 240 },
