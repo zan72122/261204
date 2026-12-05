@@ -8,6 +8,8 @@
  * 各面に、出てくる色すべての泉があること、ちょうど判定のゴールには条件どおりの体しか入れないことを確かめる。
  * 難易度改修（第6〜18面）：模範解答・近道（貪欲に合体する等）・やり直しの台本を新しい面に合わせて更新し、
  * 第6〜18面にも脳死テストを当てる。第1〜5面と第19〜34面のデータが改修前と同じことも確かめる。
+ * 第6拡張（色のカーテン、第35〜50面）：模範解答・近道・やり直しの台本、泉の色、カーテンを壁にすると解けないこと、
+ * 脳死テスト、複合ゴールの条件を確かめる。第1〜34面のデータが第6拡張の前と同じことも確かめる。
  * 実行: node block-puzzle/tests/verify-levels.js
  */
 'use strict';
@@ -32,6 +34,9 @@ var at = function (x0, x1, y) { return function (w) { return w.body.grounded && 
 var bx = function (x) { return function (w) { return w.body.x >= x; }; };
 var blockAt = function (letter, x) { return function (w) { return w.blocks.some(function (B) { return B.letter === letter && B.x >= x - 0.01; }); }; };
 var S = function (t) { return { still: t }; };
+// 第6拡張の台本で使う：体が x より左／体の色
+var bxl = function (x) { return function (w) { return w.body.x <= x; }; };
+var col = function (c) { return function (w) { return w.body.color === c; }; };
 // 難易度改修：第6〜18面の模範解答の部品（近道・やり直しの台本でも使う）
 var sol6pre = [until(-1, pieces(2), 'collect cc and dd'), L(0.3), until(1, bx(10.5), 'to the tunnel', 6), R(3), D, W(0.25), D, W(0.25), J(1), R(0.3), W(0.8)];
 var sol6 = sol6pre.concat([J(1), R(0.5), W(1.2), until(-1, pieces(2), 'tall', 4), L(3), D, W(0.3), D, W(0.3), L(5)]);
@@ -319,7 +324,135 @@ var cases = [
   { level: 34, name: 'greedy: blue grabs the extra one (straight 3) and then 4: the panel refuses', expect: false,
     script: [W(0.3), until(-1, function (w) { return w.body.color === 'red'; }, 'red'), until(1, pieces(2), 'red 3'), R(0.2), J(1), R(0.4), until(0, function (w) { return w.transferTargets().length > 0; }, 'over blue', 4), X, W(0.2),
       R(0.5), W(0.6), until(0, function (w) { return w.sw.active; }, 'plate', 6), R(8)],
-    check: function (w) { return w.body.color === 'blue' && w.bodyRel().length >= 3 && w.stats.breaks === 0; } }
+    check: function (w) { return w.body.color === 'blue' && w.bodyRel().length >= 3 && w.stats.breaks === 0; } },
+  // ---- 第35面 カーテン（第6拡張：導入） ----,
+  { level: 35, name: 'solution: left through yellow, up the steps, along the walkway over blue', expect: true,
+    script: [L(1.2), J(-1), L(0.4), W(0.5), J(-1), L(0.4), W(0.5), L(0.3), J(1), R(0.6), W(0.6), R(4)] },
+  { level: 35, name: 'right only: blue curtain stops yellow', expect: false, script: [R(5), J(1), R(1), W(1), R(3)],
+    check: function (w) { return w.stats.curtainBumps > 0; } },
+  // ---- 第36面 ぬってとおる（第6拡張：導入） ----,
+  { level: 36, name: 'solution: left to blue fountain, right through blue, yellow fountain, through yellow', expect: true,
+    script: [L(1.2), R(6), R(3)], check: function (w) { return w.stats.paints === 2; } },
+  { level: 36, name: 'right without painting: blocked', expect: false, script: [R(6)] },
+  { level: 36, name: 'blue but skip the yellow fountain: blocked by yellow curtain', expect: false,
+    script: [L(1.2), until(1, bx(12.5), 'before yellow fountain', 4), J(1), R(0.6), W(0.6), R(3)], check: function (w) { return w.body.color === 'blue'; } },
+  // ---- 第37面 さんしょく（第6拡張：導入） ----,
+  { level: 37, name: 'solution: yellow, blue, red', expect: true,
+    script: [R(4.5), J(1), R(0.3), W(0.5), J(-1), L(0.4), W(0.4), L(3), J(-1), L(0.4), W(0.4), L(0.5), J(1), R(0.5), W(0.4), R(4)] },
+  { level: 37, name: 'without the blue fountain (map edit): the blue curtain is a wall', expect: false, mapEdit: { B: '#' }, script: [R(4.5), J(1), R(0.3), W(0.5), J(-1), L(0.4), W(0.4), L(3), J(-1), L(0.4), W(0.4), L(0.5), J(1), R(0.5), W(0.4), R(4)],
+    check: function (w) { return w.stats.curtainBumps > 0; } },
+  { level: 37, name: 'without the red fountain (map edit): the red curtain is a wall', expect: false, mapEdit: { R: '#' }, script: [R(4.5), J(1), R(0.3), W(0.5), J(-1), L(0.4), W(0.4), L(3), J(-1), L(0.4), W(0.4), L(0.5), J(1), R(0.5), W(0.4), R(4)],
+    check: function (w) { return w.stats.curtainBumps > 0; } },
+  // ---- 第38面 のこしていく（第6拡張：はずす・順序の依存） ----,
+  { level: 38, name: 'solution: carry a into the yellow pocket, leave it on the plate, go blue, through the gate and the blue curtain', expect: true,
+    script: [R(2.5), W(0.2), D, W(0.3), L(6)], check: function (w) { return w.body.color === 'blue' && w.bodyRel().length === 1; } },
+  { level: 38, name: 'detach at once, go blue, push yellow a: the yellow fountain on the way turns you yellow again', expect: false,
+    script: [D, W(0.3), L(1.0), W(0.2), R(6), W(0.3), L(6)] },
+  { level: 38, name: 'hero alone on the plate: the gate shuts when it leaves', expect: false,
+    script: [D, W(0.3), J(1), R(0.6), W(0.5), R(4), W(0.3), L(6)] },
+  { level: 38, name: 'never detach: the gate shuts when a leaves the plate', expect: false, script: [R(2.5), W(0.3), L(6)] },
+  // ---- 第39面 かいだん（第6拡張：乗り移り・順序の依存） ----,
+  { level: 39, name: 'solution: merge the tall yellow, push blue to the wall, transfer, climb the yellow stairs', expect: true,
+    script: [until(1, blockAt('b', 13), 'blue to the ledge', 6), W(0.2), X, W(0.3), J(-1), L(0.15), W(0.5), J(1), R(0.5), W(0.5), R(4)] },
+  { level: 39, name: 'without the tall yellow (map edit) the yellow step is too low', expect: false, mapEdit: { y: '.' },
+    script: [until(1, blockAt('b', 13), 'blue to the ledge', 6), W(0.2), X, W(0.3), J(-1), L(0.15), W(0.5), J(1), R(0.5), W(0.5), R(4)] },
+  // ---- 第40面 かたちのいろ（第6拡張：型・資源ぴったり） ----,
+  { level: 40, name: 'solution: merge cc, push blue to the shelf, climb on blue, red fountain, over the well, through red, break', expect: true,
+    script: [R(0.6), L(3), W(0.2), J(-1), L(0.5), W(0.6), R(0.3), J(1), R(1.2), W(0.4), R(4)],
+    check: function (w) { return w.stats.breaks === 1 && w.bodyRel().length === 3 && w.body.color === 'red'; } },
+  { level: 40, name: 'without c (map edit): the hero alone does not fit the mold', expect: false, mapEdit: { c: '.' }, script: [R(0.6), L(3), W(0.2), J(-1), L(0.5), W(0.6), R(0.3), J(1), R(1.2), W(0.4), R(4)] },
+  { level: 40, name: 'without the red fountain (map edit): the red curtain is a wall', expect: false, mapEdit: { R: '#' }, script: [R(0.6), L(3), W(0.2), J(-1), L(0.5), W(0.6), R(0.3), J(1), R(1.2), W(0.4), R(4)],
+    check: function (w) { return w.stats.curtainBumps > 0; } },
+  // ---- 第41面 つりあい（第6拡張：シーソー・貪欲の罠） ----,
+  { level: 41, name: 'solution: red first, push yellow a and b onto the left seat, ride the right seat up, through red, ledge', expect: true,
+    script: [L(0.8), until(1, blockAt('b', 9), 'blocks onto the left seat', 4), W(1.2), J(1), R(0.5), W(0.5), J(1), R(0.6), W(0.5), R(4)],
+    check: function (w) { return w.body.color === 'red' && w.bodyRel().length === 1; } },
+  { level: 41, name: 'greedy: merge a and b first (yellow), then red: nothing left to weigh the seat', expect: false,
+    script: [R(1.5), W(0.3), L(3), W(0.3), R(2.5), W(1), J(1), R(0.5), W(0.5), J(1), R(0.6), W(0.5), R(4)] },
+  { level: 41, name: 'stay yellow: straight right merges a and b, and the red curtain is a wall', expect: false,
+    script: [R(4), J(1), R(1), W(0.5), J(1), R(2), W(0.5), R(2)] },
+  // ---- 第42面 かぜのカーテン（第6拡張：風・細い通路の変形） ----,
+  { level: 42, name: 'solution: blue, merge d in the groove, detach it, run and jump into the wind, through blue, bc = 3', expect: true,
+    script: [L(1), W(0.2), R(0.4), W(0.3), D, W(0.3), until(1, bx(9.5), 'edge', 4), J(1), R(1), R(1), R(2)],
+    check: function (w) { return w.body.color === 'blue' && w.bodyRel().length === 3; } },
+  { level: 42, name: 'stay yellow: the wind carries you into the blue curtain, you fall', expect: false,
+    script: [until(1, bx(9.5), 'edge', 4), J(1), R(1), R(1), R(2)], check: function (w) { return w.stats.curtainBumps > 0 && w.stats.respawns > 0; } },
+  { level: 42, name: 'greedy: keep d (weight 2), the wind does not carry you', expect: false,
+    script: [L(1), W(0.2), until(1, bx(9.5), 'edge', 4), J(1), R(1), R(1), R(2)], check: function (w) { return w.stats.respawns > 0; } },
+  // ---- 第43面 しわけ（第6拡張：押す・順序の依存） ----,
+  { level: 43, name: 'solution: push the row (c falls), go red, merge r from above, jump back over b, push b down the blue chute, gate', expect: true,
+    script: [R(4), until(-1, col('red'), 'red', 4), W(0.2), until(1, bx(15.3), 'near b', 4), J(1), R(0.2), W(0.6), R(0.4), W(0.4), J(-1), L(0.5), W(0.6), R(2), W(0.5), L(3)],
+    check: function (w) { return w.stats.gates > 0; } },
+  { level: 43, name: 'just push: red stops at the blue curtain, only c falls, the gate stays shut', expect: false, script: [R(4), W(0.3), L(3)] },
+  { level: 43, name: 'red first and push: the same jam', expect: false, script: [L(0.6), W(0.2), R(4), W(0.3), L(4)] },
+  { level: 43, name: 'stay yellow and jump over the jam: the curtain is a wall', expect: false,
+    script: [R(4), J(1), R(0.4), W(0.6), R(1), W(0.3), L(4)] },
+  // ---- 第44面 ちょうど（第6拡張：ちょうど判定） ----,
+  { level: 44, name: 'solution: red, hop over s, merge the red pair = 3', expect: true,
+    script: [L(1.2), until(1, bx(9.5), 'before s', 4), J(0), R(0.25), W(0.6), R(3)],
+    check: function (w) { return w.bodyRel().length === 3; } },
+  { level: 44, name: 'retry: merge s then the pair (4), detach twice, hop, merge the pair = 3', expect: true,
+    script: [L(1.2), until(1, pieces(2)), W(0.3), D, W(0.3), D, W(0.3), L(0.5), W(0.3), J(0), R(0.25), W(0.6), R(3)] },
+  { level: 44, name: 'greedy: s then the pair = 4: the goal does not open', expect: false, script: [L(1.2), R(3), W(0.3), R(2)] },
+  { level: 44, name: 'greedy then one detach: the pair comes off = 2', expect: false,
+    script: [L(1.2), until(1, pieces(2)), W(0.3), D, W(0.3), R(4)] },
+  { level: 44, name: 'stay yellow: the red curtain stops you', expect: false, script: [R(5), J(1), R(2)], check: function (w) { return w.stats.curtainBumps > 0; } },
+  // ---- 第45面 にまい（第6拡張：カーテン2枚・資源ぴったり） ----,
+  { level: 45, name: 'solution: merge yellow a, then red, merge red c, through red, blue fountain, merge b, through blue = 4', expect: true,
+    script: [until(1, pieces(1), 'a', 3), W(0.2), L(1.5), W(0.2), R(5)],
+    check: function (w) { return w.bodyRel().length === 4 && w.body.color === 'blue'; } },
+  { level: 45, name: 'red first: a is pushed into the red curtain and left behind = 3, the goal stays shut', expect: false,
+    script: [L(1), W(0.2), R(6), W(0.3), R(3)] },
+  { level: 45, name: 'retry: red first jams a; back to yellow, merge a, red again', expect: true,
+    script: [L(1), W(0.2), R(1.2), W(0.3), L(1.5), J(-1), L(0.4), W(0.6), R(0.3), W(0.2), R(6), W(0.3), L(3), W(0.3), R(6)],
+    check: function (w) { return w.bodyRel().length === 4; } },
+  // ---- 第46面 もどりみち（第6拡張：泉の往復・貪欲の罠） ----,
+  { level: 46, name: 'solution: through yellow, hop the red fountain, pick up a from the groove, hop back, through yellow, a as a step', expect: true,
+    script: [until(1, bx(9.3), 'past K', 3), J(1), R(0.3), W(0.5), R(3), W(0.3), until(-1, bxl(14), 'before R', 3), J(-1), L(0.3), W(0.6), L(3), W(0.2), D, W(0.3), J(-1), L(0.5), W(0.5), L(1)],
+    check: function (w) { return w.body.color === 'yellow' && w.stats.paints === 0; } },
+  { level: 46, name: 'walk over the red fountain: red, and the yellow curtain is a wall on the way back', expect: false,
+    script: [R(5), W(0.3), L(5), W(0.3), L(2)], check: function (w) { return w.stats.curtainBumps > 0 && w.body.color === 'red'; } },
+  { level: 46, name: 'retry: red at the curtain, back to the yellow fountain, hop the red fountain this time', expect: true,
+    script: [R(5), W(0.3), L(5), W(0.3), R(5), W(0.3), until(-1, bxl(14), 'before R', 3), J(-1), L(0.3), W(0.6), L(3), W(0.2), D, W(0.3), J(-1), L(0.5), W(0.5), L(1)] },
+  { level: 46, name: 'without a (map edit) the ledge is too high', expect: false, mapEdit: { a: '#' },
+    script: [until(1, bx(9.3), 'past K', 3), J(1), R(0.3), W(0.5), R(3), W(0.3), until(-1, bxl(14), 'before R', 3), J(-1), L(0.3), W(0.6), L(3), W(0.2), D, W(0.3), J(-1), L(0.5), W(0.5), L(1)] },
+  // ---- 第47面 くねくね（第6拡張：型＋重さ・形の複雑化） ----,
+  { level: 47, name: 'solution: through yellow, fetch e (yellow pair), back: yellow, blue, the pair takes the blue 2 from the groove = S, weight 4 through the headwind and blue, the S mold breaks the panel', expect: true,
+    script: [R(2), W(0.3), L(4), W(0.5), L(3)],
+    check: function (w) { return w.stats.breaks === 1 && w.bodyRel().length === 4 && w.body.color === 'blue'; } },
+  { level: 47, name: 'left first: alone over the groove = 3 cells, the headwind blows it back', expect: false, script: [L(4), W(0.5), L(3)] },
+  { level: 47, name: 'fetch e but hop over the blue fountain: yellow does not take the blue 2', expect: false,
+    script: [R(2), W(0.3), until(-1, bxl(16.2), 'before B', 3), J(-1), L(0.3), W(0.6), L(4), W(0.3), L(3)],
+    check: function (w) { return w.stats.merges === 1; } },
+  // ---- 第48面 あかのかぎ（第6拡張：総合：複合ゴール＝赤・3・┌） ----,
+  { level: 48, name: 'solution: blue, take g from the groove (vertical 2), hop over b, mold, red, through red, r from the side = red 3 corner', expect: true,
+    script: [L(1.5), W(0.2), R(0.6), until(1, bx(8.5), 'past groove', 3), J(1), R(0.3), W(0.5), R(2), W(0.3), R(3), W(0.3), R(3)],
+    check: function (w) { return w.stats.breaks === 1 && w.bodyRel().length === 3 && w.body.color === 'red'; } },
+  { level: 48, name: 'greedy: walk into b (it climbs on and joins: 3 tall), the mold does not fit', expect: false,
+    script: [L(1.5), W(0.2), R(4), W(0.3), R(3), W(0.3), R(3)], check: function (w) { return w.stats.breaks === 0; } },
+  { level: 48, name: 'stay yellow: g does not join, b gets pushed into the mold', expect: false, script: [R(6), W(0.3), R(3)] },
+  // ---- 第49面 のこしてとぶ（第6拡張：総合：複合ゴール＝青・2） ----,
+  { level: 49, name: 'solution: take both yellows (3), onto the plate (door opens), hop into blue b, jump the yellow 3, wind through blue, c = blue 2', expect: true,
+    script: [R(1), W(0.2), L(3), W(0.3), X, W(0.3), J(1), R(0.5), W(0.4), until(1, bx(14.6), 'edge', 4), J(1), R(1), R(1), R(2)],
+    check: function (w) { return w.stats.transfers === 1 && w.bodyRel().length === 2 && w.body.color === 'blue'; } },
+  { level: 49, name: 'yellow 3 on the plate, detach instead of hopping: the door shuts when you leave', expect: false,
+    script: [R(1), W(0.2), L(3), W(0.3), D, W(0.3), D, W(0.3), J(1), R(0.5), W(0.4), until(1, bx(14.6), 'edge', 4), J(1), R(1), R(1), R(2)] },
+  { level: 49, name: 'yellow alone into the wind (map without a, e): the blue curtain is a wall', expect: false, mapEdit: { a: '.', e: '.' },
+    script: [until(1, bx(14.6), 'edge', 4), J(1), R(1), R(1), R(2)],
+    check: function (w) { return w.stats.curtainBumps > 0; } },
+  { level: 49, name: 'heavy yellow 3 off the cliff: the wind does not carry it', expect: false, script: [R(1), W(0.2), R(3), J(1), R(2)] },
+  // ---- 第50面 ぜんぶのかぎ（第6拡張：総合：6つ全部、複合ゴール＝赤・3・┌） ----,
+  { level: 50, name: 'solution: yellow 3 onto the plate (door), hop into blue b, take g (vertical 2), hop d, blue curtain, door, mold, red, red curtain, r from the side = red 3 corner', expect: true,
+    script: [R(1), W(0.2), L(3), W(0.3), X, W(0.3), J(1), R(0.5), W(0.4), R(0.5), until(1, bx(15.5), 'past groove', 3), J(1), R(0.3), W(0.5), R(3), W(0.3), R(3), W(0.3), R(3)],
+    check: function (w) { return w.stats.transfers === 1 && w.stats.breaks === 1 && w.bodyRel().length === 3 && w.body.color === 'red'; } },
+  { level: 50, name: 'no transfer: the yellow 3 cannot take blue g and the blue curtain is a wall', expect: false,
+    script: [R(1), W(0.2), R(4), W(0.3), J(1), R(2)], check: function (w) { return w.stats.curtainBumps > 0; } },
+  { level: 50, name: 'only two on the plate (map without e, weight 2): the door stays shut', expect: false, mapEdit: { e: '.' },
+    script: [R(1), W(0.2), L(3), W(0.3), X, W(0.3), J(1), R(0.5), W(0.4), R(0.5), until(1, bx(15.5), 'past groove', 3), J(1), R(0.3), W(0.5), R(3), W(0.3), R(3), W(0.3), R(3)] },
+  { level: 50, name: 'greedy: walk into d (3 tall), the mold does not fit', expect: false,
+    script: [R(1), W(0.2), L(3), W(0.3), X, W(0.3), J(1), R(0.5), W(0.4), R(4), W(0.3), R(3), W(0.3), R(3)], check: function (w) { return w.stats.breaks === 0; } },
+  { level: 50, name: 'skip the groove (hop over g): alone, the mold does not fit', expect: false,
+    script: [R(1), W(0.2), L(3), W(0.3), X, W(0.3), J(1), R(0.5), W(0.4), until(1, bx(13.2), 'before g', 3), J(1), R(1), W(0.3), R(3), W(0.3), R(3)], check: function (w) { return w.stats.breaks === 0; } }
 ];
 function broken(w, id) { return w.panels.some(function (P) { return P.id === id && P.broken; }); }
 
@@ -625,6 +758,134 @@ cases.forEach(function (c) {
   });
 })();
 
+// ===== 第6拡張：色のカーテンの面（第35〜50面）=====
+// (a) 泉のある面には、出てくる色（主人公の黄色・ブロックの色・泉の色・ゴールの色）すべての泉がある（いつでも塗り直して戻れる）。
+//     泉のない面（第35面）は、色が変わらないので、出てくる色は主人公の色だけ
+// (b) カーテンを壁に変えた面は、でたらめ操作（乗り移り・はずしも込み）で一度もクリアできない（カーテンをすり抜けないと解けない）
+// (c) 脳死テスト（右だけ／左だけ × 跳び方3通り × 60秒）では、16面すべて必ず詰まる
+// (d) ちょうど判定・複合ゴールの面では、でたらめ操作でクリアできたとき、体は必ず条件どおり
+(function () {
+  var Engine = require('../js/engine.js');
+  var DT = 1 / 120;
+  function rng(seed) { var s = seed >>> 0; return function () { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; }
+  function clone(d) { return JSON.parse(JSON.stringify(d)); }
+  function wallCurtains(def) {
+    var d = clone(def), K = d.curtains || {};
+    d.map = d.map.map(function (r) { return r.split('').map(function (ch) { return K[ch] ? '#' : ch; }).join(''); });
+    delete d.curtains;
+    return d;
+  }
+  function randomPlay(def, seeds, salt, okAtClear) {
+    var clears = 0, bad = 0;
+    for (var seed = 1; seed <= seeds; seed++) {
+      var r = rng(seed * 15485863 + salt), w = new Engine.World(def);
+      var dir = 0, held = false, hold = 0;
+      for (var i = 0; i < 40 / DT; i++) {
+        if (hold <= 0) { var p = r(); dir = p < 0.4 ? -1 : p < 0.85 ? 1 : 0; held = r() < 0.9; hold = 0.1 + r() * 1.5; }
+        hold -= DT;
+        w.step(DT, { dir: dir, held: held, jump: r() < 0.03, detach: r() < 0.004, transfer: r() < 0.01 });
+        w.drainEvents();
+        if (w.state === 'clear') { clears++; if (okAtClear && !okAtClear(w)) bad++; break; }
+      }
+    }
+    return { clears: clears, bad: bad };
+  }
+  function brainDead(def, dir, mode) {
+    var w = new Engine.World(def), stuckT = 0, lastX = null, noMove = 0;
+    for (var i = 0; i < 60 / DT && w.state !== 'clear'; i++) {
+      var jump = false;
+      if (w.body.grounded && Math.abs(w.body.vx) < 0.3) stuckT += DT; else stuckT = 0;
+      if (mode === 'stuck' && stuckT > 0.15) { jump = true; stuckT = 0; }
+      if (mode === 'often' && i % 72 === 0) jump = true;
+      if (mode === 'pingpong') {
+        if (stuckT > 0.15) { jump = true; stuckT = 0; }
+        if (lastX === null || Math.abs(w.body.x - lastX) > 0.5) { lastX = w.body.x; noMove = 0; }
+        noMove += DT;
+        if (noMove > 2.5) { dir = -dir; noMove = 0; lastX = w.body.x; }
+      }
+      w.step(DT, { dir: dir, held: true, jump: jump });
+      w.drainEvents();
+    }
+    return w;
+  }
+  var NEW = LEVELS.filter(function (d) { return d.id >= 35 && d.id <= 50; });
+  var ok0 = NEW.length === 16 && NEW.every(function (d) { return d.curtains && Object.keys(d.curtains).length > 0; });
+  if (!ok0) failures++;
+  console.log((ok0 ? 'PASS' : 'FAIL') + '  L35-50  16 new levels, each with colour curtains');
+
+  // (a) 泉の色
+  NEW.forEach(function (def) {
+    var colors = {}, fount = {}, P = def.paints || {}, C = def.colors || {};
+    colors[def.heroColor || 'yellow'] = 1;
+    def.map.forEach(function (row) {
+      row.split('').forEach(function (ch) {
+        if (P[ch]) { fount[P[ch]] = 1; colors[P[ch]] = 1; }
+        else if (ch >= 'a' && ch <= 'z') colors[C[ch] || 'yellow'] = 1;
+      });
+    });
+    if (def.exit && def.exit.color) colors[def.exit.color] = 1;
+    var missing = Object.keys(colors).filter(function (c) { return !fount[c]; });
+    var noFountains = Object.keys(fount).length === 0 && Object.keys(colors).length === 1;
+    var ok = missing.length === 0 || noFountains;
+    if (!ok) failures++;
+    console.log((ok ? 'PASS' : 'FAIL') + '  L' + def.id + '  fountains for every colour in the level  (colours=' + Object.keys(colors).join('/') +
+      ', fountains=' + (Object.keys(fount).join('/') || 'none: colours never change') + (ok ? '' : ', missing=' + missing.join('/')) + ')');
+  });
+
+  // (b) カーテンが壁なら解けない
+  NEW.forEach(function (def) {
+    var res = randomPlay(wallCurtains(def), 100, def.id, null);
+    var ok = res.clears === 0;
+    if (!ok) failures++;
+    console.log((ok ? 'PASS' : 'FAIL') + '  L' + def.id + '  random play with the curtains turned into walls never clears  (100 runs x 40s, clears=' + res.clears + ')');
+  });
+
+  // (c) 脳死テスト
+  var pp = [];
+  NEW.forEach(function (def) {
+    var stuck = [];
+    [1, -1].forEach(function (d) {
+      ['stuck', 'often', 'never'].forEach(function (mode) {
+        if (brainDead(def, d, mode).state === 'clear') stuck.push((d > 0 ? 'right' : 'left') + '/' + mode);
+      });
+      if (brainDead(def, d, 'pingpong').state === 'clear') pp.push('L' + def.id + (d > 0 ? ' right' : ' left'));
+    });
+    var ok = stuck.length === 0;
+    if (!ok) failures++;
+    console.log((ok ? 'PASS' : 'FAIL') + '  L' + def.id + '  brain-dead test (colour curtains): walking one way for 60s never clears  (6 modes' +
+      (ok ? '' : ', cleared by ' + stuck.join(' ')) + ')');
+  });
+  console.log('INFO  brain-dead ping-pong on L35-50 (for reference only) cleared: ' + (pp.join(', ') || 'none'));
+
+  // (d) クリアしたときの体は条件どおり
+  function exitCheck(def) {
+    var X = def.exit, key = null;
+    if (X.shape) {
+      var cells = [];
+      def.map.forEach(function (row, y) { row.split('').forEach(function (ch, x) { if (ch === X.shape) cells.push([x, y]); }); });
+      key = Engine.shapeKey(cells);
+    }
+    return function (w) {
+      var rel = w.bodyRel();
+      return (!X.size || rel.length === X.size) && (!X.color || w.body.color === X.color) && (!key || Engine.shapeKey(rel) === key);
+    };
+  }
+  [
+    [42, 'every clear was exactly 3 cells (and crossed the wind light)'],
+    [44, 'every clear was exactly 3 cells'],
+    [45, 'every clear was exactly 4 cells'],
+    [48, 'every clear was exactly red 3 in the ┌ shape'],
+    [49, 'every clear was exactly blue 2'],
+    [50, 'every clear was exactly red 3 in the ┌ shape']
+  ].forEach(function (q) {
+    var def = LEVELS[q[0] - 1];
+    var res = randomPlay(def, 120, 200 + def.id, exitCheck(def));
+    var ok = res.bad === 0;
+    if (!ok) failures++;
+    console.log((ok ? 'PASS' : 'FAIL') + '  L' + def.id + '  random play: ' + q[1] + '  (120 runs x 40s, clears=' + res.clears + ', bad=' + res.bad + ')');
+  });
+})();
+
 // ===== 難易度改修：第1〜5面と第19〜34面のデータは変えていない（改修前の面データの指紋と同じ） =====
 (function () {
   var crypto = require('crypto');
@@ -632,10 +893,16 @@ cases.forEach(function (c) {
   [[0, 5, '296a7dca96da34f3ab16db2bfd83f90aae25c8256e43828b63315ba7556772af', 'L1-5'],
    [18, 34, 'eba2ce2bc59f7c58723abc5a5df77e6bf330d11b92e09cf60b977f7b93472bee', 'L19-34']].forEach(function (q) {
     var got = h(LEVELS.slice(q[0], q[1]));
-    var ok = got === q[2] && LEVELS.length === 34;
+    var ok = got === q[2];
     if (!ok) failures++;
     console.log((ok ? 'PASS' : 'FAIL') + '  ' + q[3] + '  level data unchanged by the difficulty retrofit  (sha256 ' + got.slice(0, 12) + '…)');
   });
+  // 第6拡張：第1〜34面は1文字も変えず、第35〜50面を足しただけ（第6拡張の前の第1〜34面の指紋と同じ）
+  var all = h(LEVELS.slice(0, 34));
+  var ok6 = all === 'f02fad158506f05ba33691c281f4bddeeca3207938d7e33e94ba025514540820' && LEVELS.length === 50 &&
+    LEVELS.every(function (d, i) { return d.id === i + 1; });
+  if (!ok6) failures++;
+  console.log((ok6 ? 'PASS' : 'FAIL') + '  L1-34  level data unchanged by the 6th extension; 50 levels in order  (sha256 ' + all.slice(0, 12) + '…, levels=' + LEVELS.length + ')');
 })();
 
 console.log(failures === 0 ? '\nALL OK' : '\n' + failures + ' FAILED');

@@ -60,6 +60,10 @@ const URL = 'file://' + path.resolve(__dirname, '../index.html');
     // 難易度改修：ブロックがそこまで押されたか／となりに乗り移れるか
     var blk = function (l, x) { return function (w) { return w.blocks.some(function (B) { return B.letter === l && B.x >= x - 0.01; }); }; };
     var canTo = function (l) { return function (w) { return w.transferTargets().some(function (B) { return B.letter === l; }); }; };
+    // 第6拡張：台本の until（ラベルつき）・体が x より左・体の色
+    var until6 = function (dir, fn, label, max) { return { dir: dir, until: fn, max: max || 12 }; };
+    var bxl = function (x) { return function (w) { return w.body.x <= x; }; };
+    var col = function (c) { return function (w) { return w.body.color === c; }; };
     window.__SOL = {
       // 難易度改修：第6〜18面（tests/verify-levels.js の模範解答と同じ）
       6: [until(-1, pcs(2)), Lf(0.3), until(1, bx(10.5), 6), R(3), D, W(0.25), D, W(0.25), J(1), R(0.3), W(0.8), J(1), R(0.5), W(1.2), until(-1, pcs(2), 4), Lf(3), D, W(0.3), D, W(0.3), Lf(5)],
@@ -97,7 +101,24 @@ const URL = 'file://' + path.resolve(__dirname, '../index.html');
       34: [W(0.3), until(-1, isRed), until(1, pcs(2)), R(0.2), J(1), R(0.4), { dir: 0, until: canT, max: 4 }, X, W(0.2),
         R(0.5), W(0.6), { until: function (w) { return w.sw.active; }, max: 6 }, until(1, pcs(1), 6), until(1, bx(19.3)), J(1), R(0.85), { still: 0.4 },
         until(1, pcs(2), 3), W(0.2), J(1), R(0.5), { still: 0.4 }, until(1, function (w) { return w.stats.breaks > 0; }, 3), W(0.3),
-        until(1, bx(28.2), 2), J(1), R(0.4), { still: 0.5 }, R(1)]
+        until(1, bx(28.2), 2), J(1), R(0.4), { still: 0.5 }, R(1)],
+      // 第6拡張：第35〜50面（tests/verify-levels.js の模範解答と同じ）
+      35: [Lf(1.2), J(-1), Lf(0.4), W(0.5), J(-1), Lf(0.4), W(0.5), Lf(0.3), J(1), R(0.6), W(0.6), R(4)],
+      36: [Lf(1.2), R(6), R(3)],
+      37: [R(4.5), J(1), R(0.3), W(0.5), J(-1), Lf(0.4), W(0.4), Lf(3), J(-1), Lf(0.4), W(0.4), Lf(0.5), J(1), R(0.5), W(0.4), R(4)],
+      38: [R(2.5), W(0.2), D, W(0.3), Lf(6)],
+      39: [until6(1, blk('b', 13), 'blue to the ledge', 6), W(0.2), X, W(0.3), J(-1), Lf(0.15), W(0.5), J(1), R(0.5), W(0.5), R(4)],
+      40: [R(0.6), Lf(3), W(0.2), J(-1), Lf(0.5), W(0.6), R(0.3), J(1), R(1.2), W(0.4), R(4)],
+      41: [Lf(0.8), until6(1, blk('b', 9), 'blocks onto the left seat', 4), W(1.2), J(1), R(0.5), W(0.5), J(1), R(0.6), W(0.5), R(4)],
+      42: [Lf(1), W(0.2), R(0.4), W(0.3), D, W(0.3), until6(1, bx(9.5), 'edge', 4), J(1), R(1), R(1), R(2)],
+      43: [R(4), until6(-1, col('red'), 'red', 4), W(0.2), until6(1, bx(15.3), 'near b', 4), J(1), R(0.2), W(0.6), R(0.4), W(0.4), J(-1), Lf(0.5), W(0.6), R(2), W(0.5), Lf(3)],
+      44: [Lf(1.2), until6(1, bx(9.5), 'before s', 4), J(0), R(0.25), W(0.6), R(3)],
+      45: [until6(1, pcs(1), 'a', 3), W(0.2), Lf(1.5), W(0.2), R(5)],
+      46: [until6(1, bx(9.3), 'past K', 3), J(1), R(0.3), W(0.5), R(3), W(0.3), until6(-1, bxl(14), 'before R', 3), J(-1), Lf(0.3), W(0.6), Lf(3), W(0.2), D, W(0.3), J(-1), Lf(0.5), W(0.5), Lf(1)],
+      47: [R(2), W(0.3), Lf(4), W(0.5), Lf(3)],
+      48: [Lf(1.5), W(0.2), R(0.6), until6(1, bx(8.5), 'past groove', 3), J(1), R(0.3), W(0.5), R(2), W(0.3), R(3), W(0.3), R(3)],
+      49: [R(1), W(0.2), Lf(3), W(0.3), X, W(0.3), J(1), R(0.5), W(0.4), until6(1, bx(14.6), 'edge', 4), J(1), R(1), R(1), R(2)],
+      50: [R(1), W(0.2), Lf(3), W(0.3), X, W(0.3), J(1), R(0.5), W(0.4), R(0.5), until6(1, bx(15.5), 'past groove', 3), J(1), R(0.3), W(0.5), R(3), W(0.3), R(3), W(0.3), R(3)]
     };
     // 台本の1歩ぶんの入力を返す（tests/sim.js と同じ意味）。一度きりの操作（跳ぶ・はずす・乗り移る）は1歩だけ
     // opts.level：面の番号（台本の名前が '17b' のように面の番号でないとき）／opts.stopOnBreak：パネルが割れたらそこで止める
@@ -141,8 +162,10 @@ const URL = 'file://' + path.resolve(__dirname, '../index.html');
           if (h && h.alpha > 0.5 && hints[hints.length - 1] !== h.gesture) hints.push(h.gesture);
           if (steps % 3 === 0) g.draw();
           if (opts.stopOnBreak && g.world.stats.breaks > 0) break;
+          // 第6拡張：台本の k 手目まで進んだら止める（とちゅうの画面を撮るため）
+          if (opts.stopK !== undefined && k >= opts.stopK) break;
         }
-        for (var i = 0; i < 30; i++) { up.call(g, 1 / 120); if (i % 3 === 0) g.draw(); }
+        if (opts.stopK === undefined) for (var i = 0; i < 30; i++) { up.call(g, 1 / 120); if (i % 3 === 0) g.draw(); }
       } finally { delete g.update; }
       var w = g.world;
       return { cleared: w.state === 'clear' || g.levelIndex + 1 !== lvl, color: w.body.color, size: w.bodyRel().length, paints: w.stats.paints,

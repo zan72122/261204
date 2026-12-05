@@ -1440,8 +1440,8 @@
 
   // 体と、通れないカーテンとの接し方（横で押し当たっている向き・頭の上）
   World.prototype.curtainContact = function () {
-    var a = this.bodyAbs(), color = this.body.color, res = { side: 0, up: false, color: null };
-    var sideOv = { '1': 0, '-1': 0 }, upOv = 0, col = { '1': null, '-1': null, up: null };
+    var a = this.bodyAbs(), color = this.body.color, res = { side: 0, up: false, color: null, cx: 0, cy: 0 };
+    var sideOv = { '1': 0, '-1': 0 }, upOv = 0, col = { '1': null, '-1': null, up: null }, at0 = { '1': null, '-1': null, up: null };
     for (var i = 0; i < a.length; i++) {
       var al = a[i][0], at = a[i][1];
       var rr = [Math.floor(at + E), Math.floor(at + 1 - E)];
@@ -1453,7 +1453,7 @@
           var cc = this.curtainAt[r * this.W + c];
           if (!cc || cc === color) continue;
           var ovy = Math.min(at + 1, r + 1) - Math.max(at, r);
-          if (ovy > 0) { sideOv[s] += ovy; col[s] = cc; }
+          if (ovy > 0) { sideOv[s] += ovy; col[s] = cc; at0[s] = [c, r]; }
         }
       }
       var ru = Math.round(at) - 1;
@@ -1463,13 +1463,16 @@
           var cu2 = this.curtainAt[ru * this.W + cu];
           if (!cu2 || cu2 === color) continue;
           upOv += Math.min(al + 1, cu + 1) - Math.max(al, cu);
-          col.up = cu2;
+          col.up = cu2; at0.up = [cu, ru];
         }
       }
     }
-    if (sideOv['1'] >= CFG.CURTAIN_OVERLAP) { res.side = 1; res.color = col['1']; }
-    else if (sideOv['-1'] >= CFG.CURTAIN_OVERLAP) { res.side = -1; res.color = col['-1']; }
-    if (upOv >= CFG.CURTAIN_OVERLAP) { res.up = true; res.color = res.color || col.up; }
+    if (sideOv['1'] >= CFG.CURTAIN_OVERLAP) { res.side = 1; res.color = col['1']; res.cx = at0['1'][0]; res.cy = at0['1'][1]; }
+    else if (sideOv['-1'] >= CFG.CURTAIN_OVERLAP) { res.side = -1; res.color = col['-1']; res.cx = at0['-1'][0]; res.cy = at0['-1'][1]; }
+    if (upOv >= CFG.CURTAIN_OVERLAP) {
+      res.up = true;
+      if (!res.color) { res.color = col.up; res.cx = at0.up[0]; res.cy = at0.up[1]; }
+    }
     return res;
   };
 
@@ -1484,12 +1487,12 @@
       if (b.grounded) { b.vy = -CFG.KNOCK_HOP; b.grounded = false; b.coyote = 0; }
       b.bounceCool = CFG.BOUNCE_COOL;
       this.stats.curtainBumps++;
-      this.emit('curtainBump', { side: c.side, color: c.color, x: b.x, y: b.y, bodyColor: b.color });
+      this.emit('curtainBump', { side: c.side, color: c.color, x: b.x, y: b.y, bodyColor: b.color, cx: c.cx, cy: c.cy });
     } else if (c.up && this._bonked && b.bounceCool <= 0) {
       b.vy = Math.max(b.vy, 2);
       b.bounceCool = CFG.BOUNCE_COOL;
       this.stats.curtainBumps++;
-      this.emit('curtainBump', { side: 0, color: c.color, x: b.x, y: b.y, bodyColor: b.color });
+      this.emit('curtainBump', { side: 0, color: c.color, x: b.x, y: b.y, bodyColor: b.color, cx: c.cx, cy: c.cy });
     }
     // 入った・出た（体はキー 'body'、ブロックは id）
     var now = {};
