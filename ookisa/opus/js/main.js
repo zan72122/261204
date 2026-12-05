@@ -370,4 +370,4 @@ app.openZukan = openZukan;
 app.closeZukan = () => { ZB.target = 0; ZB.open = 0; };
 app.scenes = SCENES;
 app.tapAt = (x, y) => tap(x, y);
-app.UI = UI;
+app.UI = UI; app.ZB = ZB; app.V = V;
