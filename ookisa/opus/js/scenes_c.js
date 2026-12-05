@@ -101,10 +101,10 @@ export const DINO = {
           return camK(t, [[0, base], [0.4, wide], [1.8, wide], [2.6, base], [7.0, base], [8.3, S.home]]);
         },
         draw(g, t, S) {
-          const BOT = 0.73; // 皿を切って、プリンだけを地面に
+          const BOT = 0.62; // 皿を切って、プリンだけを地面に
           const jig = t > 3.2 ? wob(t - 3.2, 1.1, 0.9) : 0;
-          const holes = t > 3.2 ? [[0.225, 0.68, 0.012]] : [];
-          const po = { x: 17.6, y: -(1 - BOT) * dims('pudding', 250).h * (1 - jig * 0.06), crop: [0, 0, 1, BOT], sx: 1 + jig * 0.05, sy: 1 - jig * 0.06, holes, shadow: false };
+          const holes = [];
+          const po = { x: 17.6, y: -(1 - BOT) * dims('pudding', 250).h * (1 - jig * 0.06), crop: [0.205, 0, 0.805, BOT], sx: 1 + jig * 0.05, sy: 1 - jig * 0.06, holes };
           S.item(g, po);
           bites(g, Object.assign({ s: 250 }, po), holes, S.fade);
           let x = 0, th = 0, y = 0;
@@ -139,22 +139,21 @@ export const CAT_HIGH = {
     {
       item: 'block', role: 'small',
       play: {
-        dur: 5.2, place: { x: 0.45, y: 0 },
-        cam: (t, S) => { const c = fr(-0.45, 1.15, -0.03, 0.72); return camK(t, [[0, c], [4.6, c], [5.2, S.home]]); },
+        dur: 5.0, place: { x: 0.45, y: 0 },
+        cam: (t, S) => { const c = fr(-0.4, 1.0, -0.03, 0.66); return camK(t, [[0, c], [4.4, c], [5.0, S.home]]); },
         draw(g, t, S) {
           // つみき：たおれる（右下のかどを中心に）
           const bw = dims('block').w;
           const tip = t > 2.55 ? -Math.PI / 2 * E.i(P(t, 2.55, 2.85)) + (t > 2.85 ? wob(t - 2.85, 3, 6) * 0.1 : 0) : (t > 1.6 ? Math.sin((t - 1.6) * 14) * 0.08 * P(t, 1.6, 2.5) : 0);
           S.item(g, { x: 0.45 + bw / 2, y: 0, ax: 1, ay: 1, rot: tip, shadow: Math.abs(tip) < 0.3 });
-          let x, y = 0, rot = 0, sx = 1, face = 1;
-          if (t < 1.0) { const xs = [[0, 0], [0.3, 0], [1.0, 0.2]]; x = K(t, xs); y = gait(t, xs, 0.008, 4); }
-          else if (t < 1.25) { x = 0.2; }
-          else if (t < 1.6) { const p = P(t, 1.25, 1.6); x = lerp(0.2, 0.45, E.io(p)); y = lerp(0, 0.05, p) + hop(p, 0.12); sx = lerp(1, 0.86, p); }
-          else if (t < 2.55) { x = 0.45 + Math.sin((t - 1.6) * 14) * 0.012 * P(t, 1.6, 2.5); y = 0.05; sx = 0.86; rot = Math.sin((t - 1.6) * 14) * 0.08 * P(t, 1.6, 2.5); }
-          else if (t < 2.95) { const p = P(t, 2.55, 2.95); x = lerp(0.45, 0.78, E.o(p)); y = lerp(0.05, 0, p) + hop(p, 0.12); sx = lerp(0.86, 1, p); }
-          else if (t < 3.8) { x = 0.78; }
-          else { const xs = [[3.8, 0.78], [5.0, 0]]; x = K(t, xs); y = gait(t, xs, 0.008, 4); face = t < 5.0 ? -1 : 1; }
-          S.who(g, { x, y, rot, sx, face });
+          let x, y = 0, rot = 0, face = 1;
+          const CX = 0.315;
+          if (t < 1.0) { const xs = [[0, 0], [0.3, 0], [1.0, CX]]; x = K(t, xs); y = gait(t, xs, 0.008, 4); }
+          else if (t < 2.55) { x = CX; rot = 0.15 * E.o(P(t, 1.0, 1.3)) + (t > 1.6 ? Math.sin((t - 1.6) * 14) * 0.03 * P(t, 1.6, 2.5) : 0); y = 0.01 * E.o(P(t, 1.0, 1.3)); }
+          else if (t < 2.85) { x = CX - 0.02 * P(t, 2.55, 2.85); rot = lerp(0.15, 0, E.i(P(t, 2.55, 2.75))) + (t > 2.75 ? wob(t - 2.75, 3, 6) * 0.04 : 0); }
+          else if (t < 3.7) { x = CX - 0.02; }
+          else { const xs = [[3.7, CX - 0.02], [4.8, 0]]; x = K(t, xs); y = gait(t, xs, 0.008, 4); face = t < 4.8 ? -1 : 1; }
+          S.who(g, { x, y, rot, face });
         },
         ev: [
           [1.6, S => Snd.wood(1.6)],
@@ -283,6 +282,7 @@ export const WHALE = {
       item: 'ball', s: 18, role: 'right',
       play: {
         dur: 3.0, win: 2.4, place: S => { const [hx, hy] = holePt({ x: 0, y: WY }); return { x: hx, y: hy - 0.1 }; },
+        thumbCam: S => fr(-9, 13, -3, 11.5, 0.42, { l: 10, r: 10, t: 10, b: 10 }),
         cam: (t, S) => camK(t, [[0, fr(-13.5, 14, -3.2, 12.5)]]),
         draw(g, t, S) {
           const wy = WY + Math.sin(t * 0.8) * 0.12;

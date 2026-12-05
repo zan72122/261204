@@ -225,6 +225,7 @@ export const ANT = {
       item: 'apple', s: 0.07, role: 'right',
       play: {
         dur: 4.4, win: 3.8, place: { x: 0.0155, y: 0 },
+        thumbCam: S => fr(-0.045, 0.012, -0.002, 0.016, 0.42, { l: 10, r: 10, t: 10, b: 10 }),
         cam: (t, S) => camK(t, [[0, fr(-0.046, 0.03, -0.002, 0.024)]]),
         draw(g, t, S) {
           let x, rot = 0, face = 1, y = 0;
@@ -261,7 +262,7 @@ export const ANT = {
       item: 'apple', s: 1, role: 'big',
       play: {
         dur: 7.8, place: { x: 0.07, y: 0 },
-        cam: (t, S) => { const c = fr(-0.014, 0.125, -0.004, 0.1); return camK(t, [[0, c], [6.6, c], [7.7, S.home]]); },
+        cam: (t, S) => { const c = fr(-0.008, 0.105, -0.003, 0.088); return camK(t, [[0, c], [6.6, c], [7.7, S.home]]); },
         draw(g, t, S) {
           const C = [0.07 - 0.0078, 0.038], R = 0.039 + 0.0024;
           const at = a => [C[0] + R * Math.cos(a), C[1] + R * Math.sin(a)];
@@ -505,7 +506,8 @@ export const MAN_FLY = {
         tick(S, t, dt) {
           const ry = t > 3.2 ? 12.5 * (t - 3.2) ** 2 : 0;
           if (t > 2.4 && t < 6.5 && Math.random() < dt * 30) FX.flame(7.5 + rand(-1.2, 1.2), ry + 0.3, 2.2, 1);
-          if (t > 2.4 && t < 4.2 && Math.random() < dt * 22) FX.smoke(7.5 + rand(-4, 4), 0.8, 2.4, 1, 0.3);
+          if (t > 2.4 && t < 4.6 && Math.random() < dt * 40) FX.smoke(7.5 + rand(-6, 6), 0.8 + rand(0, 2), 3.2, 1, 0.6);
+          if (t > 3.2 && t < 5.4 && Math.random() < dt * 30) FX.smoke(7.5 + rand(-1.5, 1.5), ry - 2, 2.6, 1, -2);
           if (t > 3.0 && t < 3.4 && Math.random() < dt * 25) FX.smoke(rand(-1, 3), 0.5, 0.6, 1, 0.2);
         },
         ev: [

@@ -362,6 +362,9 @@ app.go = i => { setScene(i); };
 app.pick = ci => pick(ci);
 app.ff = (sec, step = 1 / 30) => { for (let k = 0; k < sec / step; k++) update(step); };
 app.renderNow = () => render();
+// 1コマずつ（更新＋描画）進める。描画中のエラーも拾う
+app.step = (sec, step = 1 / 30) => { for (let k = 0; k < sec / step; k++) { try { update(step); render(); } catch (e) { app.errors.push(String(e && e.stack || e)); return; } } };
+app.who = () => { if (!S.last) return null; const [x, y] = ptOf(app.sc.who, S.last, 0.5, 1); return { x, y, face: S.last.face, rot: S.last.rot }; };
 app.state = () => ({ scene: app.sc.id, mode: app.st.mode, t: app.st.t, won: app.st.won, zukan: [...Zukan.got] });
 app.openZukan = openZukan;
 app.closeZukan = () => { ZB.target = 0; ZB.open = 0; };

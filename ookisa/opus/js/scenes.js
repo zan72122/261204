@@ -1,5 +1,5 @@
 // 12の場面：だれが・なにをしたい・候補3つ（小さすぎ／ちょうどいい／大きすぎ）と、それぞれの結果
-import { K, gait, life, underwater, ripples, puddle, clipInMouth, headOf, drawItem, ptOf, shadow, V, clamp, lerp, E, TAU, waterShimmer, polyOf, POOL_WATER, camK, withHz } from './kit.js';
+import { K, gait, life, underwater, ripples, puddle, clipInMouth, headOf, drawItem, ptOf, shadow, V, clamp, lerp, E, TAU, waterShimmer, polyOf, POOL_WATER, camK, withHz, fr } from './kit.js';
 import { frame, mixCam, dims, clipAbove, clipRect } from './view.js';
 import { FX, rand } from './fx.js';
 import { Snd } from './audio.js';
@@ -48,6 +48,7 @@ const CAT = {
       item: 'bucket', role: 'right',
       play: {
         dur: 3.3, win: 2.9, place: { x: 0.55, y: 0 },
+        thumbCam: S => fr(-0.3, 0.95, -0.03, 0.62, 0.42, { l: 10, r: 10, t: 10, b: 10 }),
         draw(g, t, S) {
           const B = dims('bucket');
           // 口の楕円（写真から：u 0.14..0.98 → 外わく基準）

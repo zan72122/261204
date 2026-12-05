@@ -240,10 +240,10 @@ export const ELEPHANT = {
             if (t > 9.0 && t < 9.3) y += hop(P(t, 8.6, 9.3), 1.2);
             S.who(g, { x: x + shake, y, gy: yy, face });
           } else {
-            const sink = t < 3.4 ? lerp(0.6, 2.75, E.io(P(t, 2.6, 3.4))) : t > 8.4 ? lerp(2.75, 0.6, P(t, 8.4, 9.0)) : 2.75;
+            const sink = t < 3.4 ? lerp(0.6, 2.45, E.io(P(t, 2.6, 3.4))) : t > 8.4 ? lerp(2.45, 0.6, P(t, 8.4, 9.0)) : 2.45;
             const wl = yy + Math.sin(t * 3) * 0.06;
             const o = { x, y: wl - sink + (t < 2.9 ? hop(P(t, 2.2, 2.9), 1.2) : 0), face, rot: Math.sin(t * 4) * 0.03, shadow: false };
-            underwater(g, wl, () => S.who(g, o), undefined, 0.18);
+            underwater(g, wl, () => S.who(g, o), undefined, 0.3);
             ripples(g, x, wl, 1.6, t, 3, 1);
             if (t > 4.4 && t < 7.8) spot(g, x, wl + 0.6, t, clamp(Math.min(P(t, 4.4, 4.9), 1 - P(t, 7.3, 7.8))));
           }
@@ -293,17 +293,18 @@ export const GIRL = {
     {
       item: 'icecream', s: 0.22, role: 'small', cardRot: -Math.PI / 2,
       play: {
-        dur: 3.4, place: { x: 0.12, y: 0.905, ax: 0.5, ay: 0.5, rot: -Math.PI / 2 },
+        dur: 4.0, place: { x: 0.12, y: 0.905, ax: 0.5, ay: 0.5, rot: -Math.PI / 2 },
+        cam: (t, S) => { const c = fr(-0.2, 0.32, 0.62, 1.12); return camK(t, [[0, c], [3.2, c], [4.0, S.home]]); },
         draw(g, t, S) {
-          const lean = K(t, [[0.5, 0], [0.8, -0.05], [1.1, 0]]);
-          S.who(g, { x: 0, rot: lean, sy: t > 1.7 && t < 2.6 ? 1 - 0.02 * Math.sin((t - 1.7) * 12) : 1 });
-          const gone = E.i(P(t, 0.8, 1.0));
-          if (gone < 1) cone(S, g, 0.12 - 0.04 * P(t, 0.5, 0.8), 0.905 + Math.sin(t * 3) * 0.004, 0.22 * (1 - gone), gone);
+          const lean = K(t, [[0.4, 0], [0.7, 0.03], [1.3, 0.03], [1.6, -0.05], [1.9, 0]]);
+          S.who(g, { x: 0, rot: lean, sy: t > 2.4 && t < 3.2 ? 1 - 0.02 * Math.sin((t - 2.4) * 12) : 1 });
+          const gone = E.i(P(t, 1.6, 1.8));
+          if (gone < 1) cone(S, g, 0.12 - 0.04 * P(t, 1.3, 1.6), 0.905 + Math.sin(t * 3) * 0.004, 0.22 * (1 - gone), gone);
         },
         ev: [
-          [0.85, S => { Snd.slurp(); FX.sparkle(0.1, 0.92, 0.04, 6); }],
-          [1.3, S => { FX.mark('?', S.headX() + 0.06, S.headY() + 0.2, 0.08, 1.5); Snd.oops(); }],
-          [1.9, S => { FX.mark('growl', 0.04, 0.55, 0.06, 1.4); Snd.growl(); }],
+          [1.65, S => { Snd.slurp(); FX.sparkle(0.1, 0.92, 0.04, 6); }],
+          [2.1, S => { FX.mark('?', S.headX() + 0.06, S.headY() + 0.16, 0.07, 1.5); Snd.oops(); }],
+          [2.7, S => { FX.mark('growl', 0.06, 0.6, 0.06, 1.4); Snd.growl(); }],
         ],
       },
     },
@@ -311,6 +312,8 @@ export const GIRL = {
       item: 'icecream', s: 1, role: 'right', cardRot: -Math.PI / 2,
       play: {
         dur: 3.0, win: 2.3, place: { x: 0.155, y: 0.86, ax: 0.5, ay: 0.5, rot: -Math.PI / 2 },
+        cam: (t, S) => camK(t, [[0, fr(-0.45, 0.62, -0.03, 1.25)]]),
+        thumbCam: S => fr(-0.5, 0.65, -0.03, 1.2, 0.42, { l: 10, r: 10, t: 10, b: 10 }),
         draw(g, t, S) {
           const licks = [0.9, 1.7, 2.5];
           let lean = 0, lick = 0;
