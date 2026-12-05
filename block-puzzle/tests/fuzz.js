@@ -16,6 +16,11 @@
  *  - 体・ブロックの色はいつも 黄・青・赤 のどれか。体にくっついているブロック、ブロックの部品も、みな同じ色（いつも単色）
  *  - 塗り替えだけで体の形やマス数が変わらない（形が変わるのは合体・はずし・乗り移り・やり直しのときだけ）
  *  - 意志（目）はいつもちょうど1つ
+ * も確かめる。第6拡張（色のカーテン）の面では、さらに
+ *  - 体もブロックも、自分と違う色のカーテンには決して重ならない（カーテンの中に挟まって動けなくならない。
+ *    塗り替えはカーテンから出てから起きる）
+ *  - カーテンに当たって跳ね返っても、体がくずれたり落ちてやり直しになったりしない
+ *  - 色はいつも 黄・青・赤 のどれか、マス数・意志の数は変わらない（第5拡張と同じ）
  * も確かめる。実行: node block-puzzle/tests/fuzz.js [秒数] [シード数]
  */
 'use strict';
@@ -61,7 +66,8 @@ LEVELS.forEach(function (def) {
     var dir = 0, held = false, hold = 0;
     var stats = { clears: 0 };
     var colorful = !!def.colors || !!def.paints;
-    var painty = !!def.paints;
+    var painty = !!def.paints || !!def.curtains;
+    var curtainy = !!def.curtains;
     var weighty = w.weightMode;
     var cells0 = totalCells(w);
     for (var i = 0; i < SECONDS / DT; i++) {
@@ -140,6 +146,15 @@ LEVELS.forEach(function (def) {
         if (totalCells(w) !== cells0) cmsg = 'CELL COUNT ' + totalCells(w) + ' != ' + cells0;
         if (cmsg) { console.log(cmsg + ' L' + def.id + ' seed' + seed + ' t=' + w.time.toFixed(2)); problems++; break; }
       }
+      if (curtainy && !w.finished) {
+        var kmsg = null;
+        if (w.curtainConflict(w.bodyAbs(), w.body.color)) kmsg = 'BODY STUCK IN A ' + w.body.color + '-BLOCKING CURTAIN at ' + w.body.x.toFixed(2) + ',' + w.body.y.toFixed(2);
+        w.blocks.forEach(function (B) { if (w.curtainConflict(w.blockAbs(B), B.color)) kmsg = 'BLOCK ' + B.letter + ' STUCK IN CURTAIN'; });
+        evs.forEach(function (e) {
+          if (e.type === 'curtainBump' && ((w.stats.detaches !== det0 && !input.detach) || w.stats.respawns !== resp0)) kmsg = 'CURTAIN BUMP BROKE THE BODY';
+        });
+        if (kmsg) { console.log(kmsg + ' L' + def.id + ' seed' + seed + ' t=' + w.time.toFixed(2)); problems++; break; }
+      }
       if (w.finished) { stats.clears++; w.reset(); continue; }
 
       var b = w.body;
@@ -175,7 +190,8 @@ LEVELS.forEach(function (def) {
       (colorful ? ' transfers=' + w.stats.transfers + ' pushes=' + w.stats.pushes : '') +
       (w.panels.length ? ' breaks=' + w.stats.breaks + ' bounces=' + w.stats.bounces : '') +
       (weighty ? ' gates=' + w.stats.gates + (w.seesaw ? ' d=' + w.seesaw.d.toFixed(2) : '') : '') +
-      (painty ? ' paints=' + w.stats.paints : '') + ' clears=' + stats.clears + ')');
+      (painty ? ' paints=' + w.stats.paints : '') +
+      (curtainy ? ' passes=' + w.stats.curtainPasses + ' bumps=' + w.stats.curtainBumps + ' holds=' + w.stats.paintHolds : '') + ' clears=' + stats.clears + ')');
   }
 });
 console.log(problems === 0 ? '\nFUZZ OK' : '\n' + problems + ' PROBLEMS');

@@ -113,6 +113,19 @@
       tone('sine', base * 1.5, base * 2.3, 0.05, 0.07 * v, 0.16);
       if (!small) tone('sine', base * 1.8, base * 2.8, 0.05, 0.06, 0.23);
     },
+    // 第6拡張：同じ色のカーテンをすり抜ける（さらさら＋色ごとの小さな鈴）／ちがう色にぶつかる（やわらかい、ぽよん）
+    veil: function (color, small) {
+      var base = color === 'blue' ? 587.33 : color === 'red' ? 659.25 : 523.25, v = small ? 0.5 : 1;
+      noise(0.28, 0.035 * v, 4200, 1500);
+      tone('sine', base * 2, base * 2, 0.16, 0.05 * v, 0.03);
+      tone('sine', base * 3, base * 3, 0.12, 0.03 * v, 0.1);
+    },
+    veilBump: function (color) {
+      var base = color === 'blue' ? 587.33 : color === 'red' ? 659.25 : 523.25;
+      tone('sine', 260, 150, 0.15, 0.18);
+      tone('triangle', base * 0.75, base * 0.6, 0.1, 0.05, 0.02);
+      noise(0.14, 0.03, 2400, 700);
+    },
     // 第4拡張：シーソーがきしむ（傾く向きで少し高さを変える）／止まって、ごとん
     creak: function (dir) {
       var f = dir === 0 ? 120 : dir < 0 ? 105 : 135;

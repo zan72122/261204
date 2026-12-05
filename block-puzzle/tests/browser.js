@@ -17,6 +17,10 @@
  *            第32面 キーボード：赤5つのままゴールへ行くと跳ね返される（ゴールの絵がふるえる）→2つはずして赤3つでクリア
  *            第19〜34面 すべて：本物のゲームループ（描画・演出・ヒントこみ）に模範解答の操作を流して、クリアできる
  *            面えらび：1ページ目に18枚、矢印で2ページ目へ→16枚。2ページ目の1枚目で第19面が開く
+ *   第6拡張：第35面 本物のタッチ：黄色の体は青いカーテンに当たって押し返される（カーテンが揺れる）／黄色いカーテンには入れる（波紋）
+ *            第36面 キーボード：青い泉で青→青いカーテンを通りぬけ→黄色い泉で黄色→黄色いカーテンを通りぬけてクリア
+ *            第35〜50面 すべて：本物のゲームループ（描画・演出・ヒントこみ）に模範解答の操作を流して、カーテンを通りぬけてクリアできる
+ *            面えらび：矢印2回で3ページ目へ→16枚。3ページ目の1枚目で第35面が開く／第35面以降で開くと3ページ目から
  * 実行: node block-puzzle/tests/browser.js   （playwright が require できる環境で）
  */
 'use strict';
@@ -60,6 +64,10 @@ const URL = 'file://' + path.resolve(__dirname, '../index.html');
     // 難易度改修：ブロックがそこまで押されたか／となりに乗り移れるか
     var blk = function (l, x) { return function (w) { return w.blocks.some(function (B) { return B.letter === l && B.x >= x - 0.01; }); }; };
     var canTo = function (l) { return function (w) { return w.transferTargets().some(function (B) { return B.letter === l; }); }; };
+    // 第6拡張：台本の until（ラベルつき）・体が x より左・体の色
+    var until6 = function (dir, fn, label, max) { return { dir: dir, until: fn, max: max || 12 }; };
+    var bxl = function (x) { return function (w) { return w.body.x <= x; }; };
+    var col = function (c) { return function (w) { return w.body.color === c; }; };
     window.__SOL = {
       // 難易度改修：第6〜18面（tests/verify-levels.js の模範解答と同じ）
       6: [until(-1, pcs(2)), Lf(0.3), until(1, bx(10.5), 6), R(3), D, W(0.25), D, W(0.25), J(1), R(0.3), W(0.8), J(1), R(0.5), W(1.2), until(-1, pcs(2), 4), Lf(3), D, W(0.3), D, W(0.3), Lf(5)],
@@ -97,14 +105,31 @@ const URL = 'file://' + path.resolve(__dirname, '../index.html');
       34: [W(0.3), until(-1, isRed), until(1, pcs(2)), R(0.2), J(1), R(0.4), { dir: 0, until: canT, max: 4 }, X, W(0.2),
         R(0.5), W(0.6), { until: function (w) { return w.sw.active; }, max: 6 }, until(1, pcs(1), 6), until(1, bx(19.3)), J(1), R(0.85), { still: 0.4 },
         until(1, pcs(2), 3), W(0.2), J(1), R(0.5), { still: 0.4 }, until(1, function (w) { return w.stats.breaks > 0; }, 3), W(0.3),
-        until(1, bx(28.2), 2), J(1), R(0.4), { still: 0.5 }, R(1)]
+        until(1, bx(28.2), 2), J(1), R(0.4), { still: 0.5 }, R(1)],
+      // 第6拡張：第35〜50面（tests/verify-levels.js の模範解答と同じ）
+      35: [Lf(1.2), J(-1), Lf(0.4), W(0.5), J(-1), Lf(0.4), W(0.5), Lf(0.3), J(1), R(0.6), W(0.6), R(4)],
+      36: [Lf(1.2), R(6), R(3)],
+      37: [R(4.5), J(1), R(0.3), W(0.5), J(-1), Lf(0.4), W(0.4), Lf(3), J(-1), Lf(0.4), W(0.4), Lf(0.5), J(1), R(0.5), W(0.4), R(4)],
+      38: [R(2.5), W(0.2), D, W(0.3), Lf(6)],
+      39: [until6(1, blk('b', 13), 'blue to the ledge', 6), W(0.2), X, W(0.3), J(-1), Lf(0.15), W(0.5), J(1), R(0.5), W(0.5), R(4)],
+      40: [R(0.6), Lf(3), W(0.2), J(-1), Lf(0.5), W(0.6), R(0.3), J(1), R(1.2), W(0.4), R(4)],
+      41: [Lf(0.8), until6(1, blk('b', 9), 'blocks onto the left seat', 4), W(1.2), J(1), R(0.5), W(0.5), J(1), R(0.6), W(0.5), R(4)],
+      42: [Lf(1), W(0.2), R(0.4), W(0.3), D, W(0.3), until6(1, bx(9.5), 'edge', 4), J(1), R(1), R(1), R(2)],
+      43: [R(4), until6(-1, col('red'), 'red', 4), W(0.2), until6(1, bx(15.3), 'near b', 4), J(1), R(0.2), W(0.6), R(0.4), W(0.4), J(-1), Lf(0.5), W(0.6), R(2), W(0.5), Lf(3)],
+      44: [Lf(1.2), until6(1, bx(9.5), 'before s', 4), J(0), R(0.25), W(0.6), R(3)],
+      45: [until6(1, pcs(1), 'a', 3), W(0.2), Lf(1.5), W(0.2), R(5)],
+      46: [until6(1, bx(9.3), 'past K', 3), J(1), R(0.3), W(0.5), R(3), W(0.3), until6(-1, bxl(14), 'before R', 3), J(-1), Lf(0.3), W(0.6), Lf(3), W(0.2), D, W(0.3), J(-1), Lf(0.5), W(0.5), Lf(1)],
+      47: [R(2), W(0.3), Lf(4), W(0.5), Lf(3)],
+      48: [Lf(1.5), W(0.2), R(0.6), until6(1, bx(8.5), 'past groove', 3), J(1), R(0.3), W(0.5), R(2), W(0.3), R(3), W(0.3), R(3)],
+      49: [R(1), W(0.2), Lf(3), W(0.3), X, W(0.3), J(1), R(0.5), W(0.4), until6(1, bx(14.6), 'edge', 4), J(1), R(1), R(1), R(2)],
+      50: [R(1), W(0.2), Lf(3), W(0.3), X, W(0.3), J(1), R(0.5), W(0.4), R(0.5), until6(1, bx(15.5), 'past groove', 3), J(1), R(0.3), W(0.5), R(3), W(0.3), R(3), W(0.3), R(3)]
     };
     // 台本の1歩ぶんの入力を返す（tests/sim.js と同じ意味）。一度きりの操作（跳ぶ・はずす・乗り移る）は1歩だけ
     // opts.level：面の番号（台本の名前が '17b' のように面の番号でないとき）／opts.stopOnBreak：パネルが割れたらそこで止める
     window.__drive = function (id, opts) {
       opts = opts || {};
       var g = BP.game, script = window.__SOL[id], up = Object.getPrototypeOf(g).update, k = 0, t0 = null, log = [], hints = [], lvl = opts.level || id;
-      var seen = { paintWipe: false, ripples: false, shards: false };
+      var seen = { paintWipe: false, ripples: false, shards: false, curtainRipples: false, curtainBump: false };
       g.update = function () {};   // 画面の毎フレームの更新を止め、ここから1歩ずつ回す
       g.input.consume = (function (orig) {
         return function () {
@@ -137,17 +162,21 @@ const URL = 'file://' + path.resolve(__dirname, '../index.html');
           if (g.fx.paintWipe) seen.paintWipe = true;
           if (g.fx.ripples.length) seen.ripples = true;
           if (g.fx.particles.some(function (q) { return q.kind === 'shard'; })) seen.shards = true;
+          if (g.fx.curtainRipples && g.fx.curtainRipples.length) seen.curtainRipples = true;
+          if (g.fx.curtainBump && Object.keys(g.fx.curtainBump).length) seen.curtainBump = true;
           var h = g.fx.hint;
           if (h && h.alpha > 0.5 && hints[hints.length - 1] !== h.gesture) hints.push(h.gesture);
           if (steps % 3 === 0) g.draw();
           if (opts.stopOnBreak && g.world.stats.breaks > 0) break;
+          // 第6拡張：台本の k 手目まで進んだら止める（とちゅうの画面を撮るため）
+          if (opts.stopK !== undefined && k >= opts.stopK) break;
         }
-        for (var i = 0; i < 30; i++) { up.call(g, 1 / 120); if (i % 3 === 0) g.draw(); }
+        if (opts.stopK === undefined) for (var i = 0; i < 30; i++) { up.call(g, 1 / 120); if (i % 3 === 0) g.draw(); }
       } finally { delete g.update; }
       var w = g.world;
       return { cleared: w.state === 'clear' || g.levelIndex + 1 !== lvl, color: w.body.color, size: w.bodyRel().length, paints: w.stats.paints,
         matched: !!w.exitMatched, log: log, seen: seen, steps: steps, hints: hints, breaks: w.stats.breaks, panels: w.panels.length,
-        wl: w.seesaw ? w.seesaw.wl : null, on: w.sw ? w.sw.active : null };
+        wl: w.seesaw ? w.seesaw.wl : null, on: w.sw ? w.sw.active : null, passes: w.stats.curtainPasses, cbumps: w.stats.curtainBumps };
     };
   })();`;
   const runSol = async lvl => { await open(lvl); await page.evaluate(SOL); return page.evaluate(id => window.__drive(id), lvl); };
@@ -452,6 +481,75 @@ const URL = 'file://' + path.resolve(__dirname, '../index.html');
   const pg3 = await page.evaluate(() => BP.game.ui.menuPage);
   await touch('touchStart', 64, 64); await wait(60); await touch('touchEnd'); await wait(300);
   report('opening the menu on L19 starts at page 2', pg3 === 1);
+
+  // ===== 第6拡張：色のカーテン =====
+  const st6 = () => page.evaluate(() => { const g = BP.game, w = g.world; return { lvl: g.levelIndex + 1, state: w.state, x: +w.body.x.toFixed(2), y: +w.body.y.toFixed(2),
+    color: w.body.color, size: w.bodyRel().length, passes: w.stats.curtainPasses, bumps: w.stats.curtainBumps, inC: Object.keys(w.inCurtain).length,
+    bump: Object.keys(g.fx.curtainBump).length, ripples: g.fx.curtainRipples.length, paints: w.stats.paints }; });
+  async function until6(fn, max = 10000) { const t0 = Date.now(); while (Date.now() - t0 < max) { const s = await st6(); if (fn(s)) return s; await wait(15); } throw new Error('timeout ' + JSON.stringify(await st6())); }
+
+  // ---- 第35面：本物のタッチ。右へドラッグ→黄色の体は青いカーテンに当たって少し押し返される（カーテンが揺れる）→左へドラッグ→黄色いカーテンには入れる（波紋） ----
+  await open(35); held = null;
+  await wait(1200);
+  let b35 = null, b35b = null, p35 = null;
+  try {
+    cx = 700; cy = 700; await touch('touchStart', cx, cy); await moveTo(790, 700);
+    b35 = await until6(s => s.bumps >= 1 && s.bump >= 1, 5000).catch(() => null);
+    await wait(1500);           // 押し続けても、通りぬけない
+    b35b = await st6();
+    await touch('touchEnd'); await wait(400);
+    cx = 700; cy = 700; await touch('touchStart', cx, cy); await moveTo(600, 700);
+    p35 = await until6(s => s.inC >= 1 && s.ripples >= 1, 6000).catch(e => { console.log('   ', e.message); return null; });
+    await wait(600);
+    await touch('touchEnd');
+  } catch (e) { console.log('   ', e.message); }
+  report('L35 real touch: the yellow body bumps the blue curtain (the veil sways), and stays on this side',
+    !!b35 && !!b35b && b35b.x <= 13.01 && b35b.passes === 0 && b35b.state === 'play' && b35b.color === 'yellow');
+  report('L35 real touch: the yellow body goes into the yellow curtain (ripples)', !!p35 && p35.passes >= 1 && p35.x < 6);
+
+  // ---- 第36面：キーボード。左の青い泉で青→青いカーテンを通りぬける→黄色い泉で黄色→黄色いカーテンを通りぬけてクリア ----
+  await open(36); held = null;
+  await wait(1200);
+  let ok36 = false, s36 = null;
+  try {
+    await hold('ArrowLeft');
+    await until6(s => s.color === 'blue', 4000);
+    await wait(300);
+    await hold('ArrowRight');
+    s36 = await until6(s => s.state === 'clear' || s.lvl !== 36, 10000);
+    ok36 = true;
+  } catch (e) { console.log('   ', e.message); }
+  await hold(null);
+  report('L36 keyboard: blue through the blue curtain, yellow through the yellow curtain -> clear', ok36 && !!s36 && s36.passes >= 2 && s36.bumps === 0);
+
+  // ---- 第35〜50面 すべて：本物のゲームループ（描画・演出・ヒントこみ）に模範解答の操作を流して、クリアできる ----
+  for (let lvl = 35; lvl <= 50; lvl++) {
+    let r = null;
+    try { r = await runSol(lvl); } catch (e) { console.log('   L' + lvl + ' ' + e.message); }
+    const def = await page.evaluate(id => { const d = BP.LEVELS[id - 1]; return { exit: d.exit || null }; }, lvl);
+    const okExit = !def.exit || (r && r.matched);
+    report('L' + lvl + ' model solution clears in the real game loop (through curtains ' + (r ? r.passes : '-') + 'x, painted ' + (r ? r.paints : '-') + 'x, ' + (r ? r.color + ' ' + r.size : '-') + (def.exit ? ', goal condition met' : '') + ')',
+      !!r && r.cleared && r.passes >= 1 && r.seen.curtainRipples && okExit && r.log.length === 0);
+    if (r && r.log.length) console.log('    ' + r.log.join('; '));
+  }
+
+  // ---- 面えらび：右の矢印を2回で3ページ目（16枚）。3ページ目の1枚目で第35面が開く。第35面以降で面えらびを開くと3ページ目から ----
+  await open(1); await wait(800);
+  await touch('touchStart', 64, 64); await wait(60); await touch('touchEnd'); await wait(700);
+  for (let i = 0; i < 2; i++) {
+    const ar = (await page.evaluate(() => BP.game.renderer.menuArrows(BP.game.ui.menuPage))).find(a => a.dir === 1);
+    await touch('touchStart', ar.x, ar.y); await wait(60); await touch('touchEnd'); await wait(500);
+  }
+  const pg6 = await page.evaluate(() => ({ page: BP.game.ui.menuPage, n: BP.game.renderer.menuPages().length, cards: BP.game.renderer.menuCards(2), arR: BP.game.renderer.menuArrows(2).some(a => a.dir === 1) }));
+  const c35 = pg6.cards[0];
+  await touch('touchStart', c35.x + c35.w / 2, c35.y + c35.h / 2); await wait(60); await touch('touchEnd'); await wait(1200);
+  const m35 = await st6();
+  report('menu: 3 pages; the arrow twice turns to page 3 with 16 cards (no arrow further right); its first card opens L35',
+    pg6.n === 3 && pg6.page === 2 && pg6.cards.length === 16 && !pg6.arR && c35.i === 34 && m35.lvl === 35);
+  await touch('touchStart', 64, 64); await wait(60); await touch('touchEnd'); await wait(500);
+  const pg7 = await page.evaluate(() => BP.game.ui.menuPage);
+  await touch('touchStart', 64, 64); await wait(60); await touch('touchEnd'); await wait(300);
+  report('opening the menu on L35 starts at page 3', pg7 === 2);
 
   report('no console errors', errs.length === 0);
   if (errs.length) console.log(errs.join('\n'));

@@ -51,7 +51,9 @@
       // 第4拡張：扉の開き具合（0＝閉・1＝開）、スイッチに乗っている重さ（増えたら小さく鳴らす）、シーソーが動いているか
       gateK: 0, swW: 0, ssMoving: false,
       // 第5拡張：塗り替えの途中（下から新しい色がのぼる）、泉の波紋、ゴールの絵のゆれ・光
-      paintWipe: null, blockWipe: {}, ripples: [], goalShake: 0, goalGlow: 0
+      paintWipe: null, blockWipe: {}, ripples: [], goalShake: 0, goalGlow: 0,
+      // 第6拡張：カーテンの波紋（すり抜けたとき）と、ちがう色がぶつかったときのゆれ（カーテンの id ごと）
+      curtainRipples: [], curtainBump: {}, curtainBumpY: {}, curtainBumpSide: {}
     };
   }
 
@@ -124,6 +126,7 @@
     fx.panelBump = {}; fx.panelHot = {}; fx.moldGlow = {}; fx.panelGhosts.length = 0; fx.shake = 0;
     fx.gateK = 0; fx.swW = 0; fx.ssMoving = false;
     fx.paintWipe = null; fx.blockWipe = {}; fx.ripples.length = 0; fx.goalShake = 0; fx.goalGlow = 0;
+    fx.curtainRipples.length = 0; fx.curtainBump = {}; fx.curtainBumpY = {}; fx.curtainBumpSide = {};
     fx.eyes.mood = 'normal'; fx.eyes.moodT = 0;
     fx.hint = null;
     this.hintState = (this.def.hints || []).map(function () { return { t: 0, done: false, seen: 0, wasTrue: false }; });
@@ -577,9 +580,38 @@
           Sfx.ping();
           fx.goalGlow = 1;
           break;
+        // 第6拡張：同じ色のカーテンをすり抜けた（入る・出る）：幕に波紋。体は、さらさらと小さく鳴る
+        case 'curtainIn':
+        case 'curtainOut':
+          fx.curtainRipples.push({ x: e.x + 0.5, y: e.y + 0.5, t: 0, color: e.color });
+          if (fx.curtainRipples.length > 10) fx.curtainRipples.splice(0, fx.curtainRipples.length - 10);
+          if (e.type === 'curtainIn') {
+            Sfx.veil(e.color, e.who !== 'body');
+            if (e.who === 'body') this.lastProgress = w.time;
+            var kpal = BP.palette(e.color);
+            this.burst(e.x + 0.5, e.y + 0.5, e.who === 'body' ? 8 : 4, { jx: 0.2, jy: 0.4, speed: [0.5, 1.8], life: [0.3, 0.6], size: [0.05, 0.1], colors: [kpal.hi, '#ffffff'], kind: 'star', drag: 4 });
+          }
+          break;
+        // 第6拡張：ちがう色のカーテンにぶつかった：ぼよんと少し跳ね返る（型のパネルと同じ）。幕が大きくゆれる
+        case 'curtainBump':
+          Sfx.veilBump(e.color);
+          var kb = curtainAt(w, e.cx, e.cy);
+          if (kb) { fx.curtainBump[kb.id] = 1; fx.curtainBumpY[kb.id] = e.cy + 0.5; fx.curtainBumpSide[kb.id] = e.side || 0; }
+          if (e.side) { fx.sqVX -= 6; fx.sqVY += 4; } else { fx.sqVX += 3; fx.sqVY -= 4; }
+          fx.eyes.mood = 'surprised'; fx.eyes.moodT = 0.35;
+          var cbp = BP.palette(e.color);
+          this.burst(e.cx + 0.5 - (e.side || 0) * 0.45, e.cy + 0.5, 6, { jy: 0.3, angle: e.side ? (e.side > 0 ? Math.PI : 0) : Math.PI / 2, spread: 1, speed: [1, 3], life: [0.2, 0.4], size: [0.06, 0.11], colors: [cbp.hi, '#ffffff'], drag: 5 });
+          break;
       }
     }
   };
+
+  // 第6拡張：マス (cx, cy) にかかっているカーテン（縦の1枚）
+  function curtainAt(w, cx, cy) {
+    var Ks = w.curtains || [];
+    for (var i = 0; i < Ks.length; i++) if (Ks[i].x === cx && cy >= Ks[i].y0 && cy <= Ks[i].y1) return Ks[i];
+    return null;
+  }
 
   // 第5拡張：塗った泉（体やブロックの下にある泉のマス）に波紋を出す
   // （塗られるのは泉に 0.3 マス以上乗ったとき。泉の側から、その色の泉に乗っているマスがあるかを見る）
@@ -619,6 +651,9 @@
     for (var ri = fx.ripples.length - 1; ri >= 0; ri--) { fx.ripples[ri].t += dt / 0.6; if (fx.ripples[ri].t >= 1) fx.ripples.splice(ri, 1); }
     fx.goalShake = Math.max(0, fx.goalShake - dt * 2.5);
     fx.goalGlow = decay(fx.goalGlow, 3);
+    // 第6拡張：カーテンの波紋とゆれ
+    for (var cri = fx.curtainRipples.length - 1; cri >= 0; cri--) { fx.curtainRipples[cri].t += dt / 0.7; if (fx.curtainRipples[cri].t >= 1) fx.curtainRipples.splice(cri, 1); }
+    for (var cbk in fx.curtainBump) { fx.curtainBump[cbk] = decay(fx.curtainBump[cbk], 3.5); if (fx.curtainBump[cbk] < 0.01) delete fx.curtainBump[cbk]; }
 
     // つぶれ・のび（ばね）
     var kS = 260, dS = 18;
@@ -714,7 +749,8 @@
       bu.x += Math.sin(this.time * 0.8 + bu.ph) * 0.08 * dt;
       if (bu.y < -0.5) { bu.y = w.H + 0.5; bu.x = rand(0, w.W); }
       var c = Math.floor(bu.x), r = Math.floor(bu.y);
-      bu.hidden = r >= w.H || w.solid(c, r);
+      // （第6拡張：カーテンのマスは幕ごしに見える）
+      bu.hidden = r >= w.H || (w.solid(c, r) && !(r >= 0 && c >= 0 && c < w.W && w.grid[r * w.W + c] === 6));
     }
 
     // 巻き戻しボタンをそっと光らせる（長いあいだ進まないとき）

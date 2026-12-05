@@ -486,6 +486,138 @@
     }
   };
 
+  /* ---------- 第6拡張：色のカーテン ---------- */
+  // 天井から下がる、うすい色の幕。いつもゆっくりゆれる（文字は使わない）。
+  // 同じ色の体・ブロックがすり抜けている所は、幕がふくらんで明るくなり、入る・出るときに波紋が広がる。
+  // ちがう色の体がぶつかると、幕が大きくゆれる（型のパネルの「ぼよん」と同じ）
+  Renderer.prototype.curtainDisturb = function (world, K) {
+    // この幕の列に重なっているもの（体・ブロック）の縦の中心と、重なりの強さ
+    var out = [], self = this;
+    function scan(cells, color) {
+      if (color !== K.color) return;
+      for (var i = 0; i < cells.length; i++) {
+        var l = cells[i][0], t = cells[i][1];
+        var ox = Math.min(l + 1, K.x + 1) - Math.max(l, K.x);
+        if (ox <= 0.02 || t + 1 <= K.y0 || t >= K.y1 + 1) continue;
+        out.push({ y: t + 0.5, k: ox, dx: (l + 0.5) - (K.x + 0.5) });
+      }
+    }
+    scan(world.bodyAbs(), world.body.color);
+    for (var b = 0; b < world.blocks.length; b++) scan(world.blockAbs(world.blocks[b]), world.blocks[b].color);
+    return out;
+  };
+  Renderer.prototype.drawCurtains = function (world, fx, time) {
+    var ctx = this.ctx, T = this.T, Ks = world.curtains;
+    for (var i = 0; i < Ks.length; i++) {
+      var K = Ks[i], pal = palette(K.color);
+      var x0 = this.X(K.x), top = this.Y(K.y0), bot = this.Y(K.y1 + 1), h = bot - top;
+      var dist = this.curtainDisturb(world, K);
+      var bump = (fx.curtainBump && fx.curtainBump[K.id]) || 0, bumpY = (fx.curtainBumpY && fx.curtainBumpY[K.id]) || (K.y0 + K.y1 + 1) / 2;
+      var bumpSide = (fx.curtainBumpSide && fx.curtainBumpSide[K.id]) || 0;
+      // ゆれ：y（マス）での左右のずれと、ふくらみ
+      var sway = function (yy) {
+        var d = (yy - K.y0) / Math.max(1, K.y1 + 1 - K.y0);   // 上は棒に留まっているので、下ほど大きくゆれる
+        var v = Math.sin(time * 1.6 + yy * 0.8 + K.x * 1.3) * 0.045 * (0.25 + d) + Math.sin(time * 2.7 + yy * 1.9) * 0.018 * d;
+        if (bump > 0.01) v += -bumpSide * bump * 0.22 * Math.exp(-Math.pow(yy - bumpY, 2) / 3) * Math.cos(time * 24) * (0.4 + d);
+        return v;
+      };
+      var bulge = function (yy) {
+        var g = 0;
+        for (var q = 0; q < dist.length; q++) g += dist[q].k * Math.exp(-Math.pow(yy - dist[q].y, 2) / 0.9);
+        return Math.min(1, g);
+      };
+      var n = Math.max(8, (K.y1 - K.y0 + 1) * 5), k, yy, px;
+      var Lx = [], Rx = [], Ys = [];
+      for (k = 0; k <= n; k++) {
+        yy = K.y0 + (K.y1 + 1 - K.y0) * k / n;
+        var sw = sway(yy) * T, bg = bulge(yy) * T * 0.16;
+        Ys.push(top + h * k / n);
+        Lx.push(x0 + T * 0.1 + sw - bg);
+        Rx.push(x0 + T * 0.9 + sw + bg);
+      }
+      // 幕のうしろの、色のにじみ（暗い背景でも色がわかるように）
+      ctx.globalCompositeOperation = 'lighter';
+      var hg = ctx.createLinearGradient(x0 - T * 0.4, 0, x0 + T * 1.4, 0);
+      hg.addColorStop(0, 'rgba(' + pal.rgb + ',0)'); hg.addColorStop(0.5, 'rgba(' + pal.rgb + ',' + (0.13 + 0.03 * Math.sin(time * 1.9 + K.x)).toFixed(3) + ')');
+      hg.addColorStop(1, 'rgba(' + pal.rgb + ',0)');
+      ctx.fillStyle = hg;
+      ctx.fillRect(x0 - T * 0.4, top, T * 1.8, h);
+      ctx.globalCompositeOperation = 'source-over';
+      // 幕の本体（上から下へ少し濃く。体が透けて見えるくらい）
+      var lg = ctx.createLinearGradient(0, top, 0, bot);
+      lg.addColorStop(0, 'rgba(' + pal.rgb + ',0.40)');
+      lg.addColorStop(1, 'rgba(' + pal.rgb + ',0.55)');
+      ctx.fillStyle = lg;
+      ctx.beginPath();
+      ctx.moveTo(Lx[0], Ys[0]);
+      for (k = 1; k <= n; k++) ctx.lineTo(Lx[k], Ys[k]);
+      // すその波
+      for (k = 0; k <= 6; k++) {
+        px = Lx[n] + (Rx[n] - Lx[n]) * k / 6;
+        ctx.lineTo(px, Ys[n] - T * 0.04 + Math.sin(time * 3 + k * 1.4 + K.x) * T * 0.035);
+      }
+      for (k = n; k >= 0; k--) ctx.lineTo(Rx[k], Ys[k]);
+      ctx.closePath(); ctx.fill();
+      // 同じ形に光を少し足す（暗い背景で黄色がくすんで見えないように。黄色は多めに）
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = 'rgba(' + pal.rgb + ',' + (K.color === 'yellow' ? 0.22 : 0.1) + ')';
+      ctx.fill();
+      ctx.globalCompositeOperation = 'source-over';
+      // すり抜けている所は明るく（幕ごしに光る）
+      if (dist.length) {
+        ctx.globalCompositeOperation = 'lighter';
+        for (var q = 0; q < dist.length; q++) {
+          var cy = this.Y(dist[q].y), cx = x0 + T * 0.5 + sway(dist[q].y) * T;
+          var gl = ctx.createRadialGradient(cx, cy, T * 0.05, cx, cy, T * 0.9);
+          gl.addColorStop(0, 'rgba(' + pal.rgb + ',' + (0.32 * dist[q].k).toFixed(3) + ')'); gl.addColorStop(1, 'rgba(' + pal.rgb + ',0)');
+          ctx.fillStyle = gl;
+          ctx.fillRect(cx - T, cy - T, T * 2, T * 2);
+        }
+        ctx.globalCompositeOperation = 'source-over';
+      }
+      // ひだ（縦の明るい線が3本、ゆれにあわせて動く）
+      ctx.strokeStyle = 'rgba(255,255,255,0.3)'; ctx.lineWidth = Math.max(1, T * 0.035); ctx.lineCap = 'round';
+      for (var f = 1; f <= 3; f++) {
+        ctx.beginPath();
+        for (k = 0; k <= n; k++) {
+          var fr = f / 4 + Math.sin(time * 1.3 + f * 2.1 + k * 0.35) * 0.04;
+          px = Lx[k] + (Rx[k] - Lx[k]) * fr;
+          if (k === 0) ctx.moveTo(px, Ys[k]); else ctx.lineTo(px, Ys[k]);
+        }
+        ctx.stroke();
+      }
+      // ふち（左右に色の線）
+      ctx.strokeStyle = pal.hi; ctx.globalAlpha = 0.85; ctx.lineWidth = Math.max(1.2, T * 0.04);
+      ctx.beginPath(); ctx.moveTo(Lx[0], Ys[0]); for (k = 1; k <= n; k++) ctx.lineTo(Lx[k], Ys[k]); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(Rx[0], Ys[0]); for (k = 1; k <= n; k++) ctx.lineTo(Rx[k], Ys[k]); ctx.stroke();
+      ctx.globalAlpha = 1;
+      // 上の棒（幕を留めている）と、小さな輪
+      ctx.fillStyle = C.steel || '#56657e';
+      ctx.beginPath(); rrect(ctx, x0 - T * 0.04, top - T * 0.02, T * 1.08, T * 0.13, T * 0.06, T * 0.06, T * 0.06, T * 0.06); ctx.fill();
+      ctx.fillStyle = pal.hi;
+      ctx.fillRect(x0 + T * 0.02, top + T * 0.005, T * 0.96, Math.max(1, T * 0.03));
+      for (var rg = 0; rg < 3; rg++) {
+        ctx.strokeStyle = 'rgba(255,255,255,0.45)'; ctx.lineWidth = Math.max(1, T * 0.025);
+        ctx.beginPath(); ctx.arc(x0 + T * (0.22 + rg * 0.28), top + T * 0.1, T * 0.05, 0, Math.PI * 2); ctx.stroke();
+      }
+    }
+    // すり抜けたときの波紋（幕の上を、縦長の輪が広がる）
+    var rp = fx.curtainRipples || [];
+    ctx.globalCompositeOperation = 'lighter';
+    for (var j = 0; j < rp.length; j++) {
+      var Q = rp[j], a = 1 - Q.t;
+      if (a <= 0) continue;
+      var rpal = palette(Q.color);
+      ctx.strokeStyle = 'rgba(' + rpal.rgb + ',' + (0.85 * a).toFixed(3) + ')';
+      ctx.lineWidth = Math.max(1.5, T * 0.07 * a);
+      ctx.beginPath(); ctx.ellipse(this.X(Q.x), this.Y(Q.y), T * (0.12 + 0.35 * Q.t), T * (0.2 + 1.3 * Q.t), 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,255,255,' + (0.5 * a).toFixed(3) + ')';
+      ctx.lineWidth = Math.max(1, T * 0.03 * a);
+      ctx.beginPath(); ctx.ellipse(this.X(Q.x), this.Y(Q.y), T * (0.06 + 0.22 * Q.t), T * (0.1 + 0.8 * Q.t), 0, 0, Math.PI * 2); ctx.stroke();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+  };
+
   /* ---------- 第5拡張：ゴールの条件（ちょうど判定）---------- */
   // 文字を使わずに見せる：ゴールの上の小さな「この体で来てね」の絵（マスの数・色・形）、ゴールを囲む色の輪、
   // 形の決まりがあれば、ゴールの手前にその形の影（点線）。いまの体が条件に合うと、絵とゴールが明るくなる
@@ -773,6 +905,9 @@
       }
     }
     ctx.globalAlpha = 1;
+
+    // 第6拡張：色のカーテン（体・ブロックより手前のうすい幕。すり抜けている体は幕ごしに見える）
+    if (world.curtains && world.curtains.length) this.drawCurtains(world, fx, time);
 
     // 第5拡張：ゴールの条件の絵（体より手前に、いつも見える）
     if (world.exit) this.drawExitSign(world, fx, time);
@@ -1183,7 +1318,8 @@
     this.windGhosts = this.windGhosts || {};
     if (this.windGhosts[key] !== undefined) return this.windGhosts[key];
     var L = root.BP.Engine.parseLevel(world.def), W = L.W, res = null;
-    var free = function (x, y) { return x >= 0 && x < W && y >= 0 && y < L.H && L.grid[y * W + x] === 0; };
+    // （第6拡張：カーテン（6）は空気と同じく風が通る）
+    var free = function (x, y) { var v = L.grid[y * W + x]; return x >= 0 && x < W && y >= 0 && y < L.H && (v === 0 || v === 6); };
     var floor = function (x, y) { return y + 1 >= L.H || L.grid[(y + 1) * W + x] === 1; };
     for (var y = Z.y1; y >= Z.y0 && !res; y--) {
       var run = [];
@@ -1199,7 +1335,7 @@
 
   Renderer.prototype.drawWind = function (world, fx, time) {
     var ctx = this.ctx, T = this.T, grid = world.grid, W = world.W;
-    var solidAt = function (x, y) { var c = Math.floor(x), r = Math.floor(y); return c < 0 || c >= W || r < 0 || r >= world.H || grid[r * W + c] !== 0; };
+    var solidAt = function (x, y) { var c = Math.floor(x), r = Math.floor(y); return c < 0 || c >= W || r < 0 || r >= world.H || (grid[r * W + c] !== 0 && grid[r * W + c] !== 6); };
     var bodyW = world.bodyRel().length;
     var bpal = palette(world.body.color);
     for (var zi = 0; zi < world.winds.length; zi++) {
@@ -1396,6 +1532,14 @@
       g.fillStyle = palette(f.color).base[0];
       g.fillRect((f.x + 0.1) * tt, (f.y + 0.12) * tt, tt * 0.8, tt * 0.74);
     });
+    // 第6拡張：色のカーテン（うすい色の縦の帯と、上の棒）
+    (L.curtains || []).forEach(function (K) {
+      var kp = palette(K.color);
+      g.fillStyle = 'rgba(' + kp.rgb + ',0.45)';
+      g.fillRect((K.x + 0.15) * tt, K.y0 * tt, tt * 0.7, (K.y1 - K.y0 + 1) * tt);
+      g.fillStyle = kp.hi;
+      g.fillRect((K.x + 0.05) * tt, K.y0 * tt, tt * 0.9, Math.max(1, tt * 0.18));
+    });
     // 第4拡張：風（うすい帯と線）、シーソーの座席と支点、スイッチの板、扉
     (def.wind || []).forEach(function (z) {
       g.fillStyle = 'rgba(' + C.wind.join(',') + ',0.16)';
@@ -1444,9 +1588,10 @@
   };
 
   // 第5拡張：面えらびはページに分ける。1ページ目＝第1〜18面（今までと同じ並び）、2ページ目＝絵の具の泉の面
+  // 第6拡張：3ページ目＝色のカーテンの面（第35〜50面）
   Renderer.prototype.menuPages = function () {
-    var pages = [[], []];
-    root.BP.LEVELS.forEach(function (d, i) { pages[d.paints ? 1 : 0].push(i); });
+    var pages = [[], [], []];
+    root.BP.LEVELS.forEach(function (d, i) { pages[d.curtains ? 2 : d.paints ? 1 : 0].push(i); });
     return pages.filter(function (pg) { return pg.length; });
   };
   Renderer.prototype.pageOf = function (index) {
