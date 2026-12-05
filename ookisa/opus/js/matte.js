@@ -33,12 +33,13 @@ export function cleanImage(img, params = {}, maxSide = 1024) {
   cx.drawImage(img, 0, 0, w, h);
   if (params.feather) {
     // 写真のふち（切りっぱなしの左右・下）をなじませる
-    const [fl, fr, fb] = params.feather;
+    const [fl, fr, fb, ft] = params.feather;
     cx.globalCompositeOperation = 'destination-out';
     const grad = (x0, y0, x1, y1, rx, ry, rw, rh) => { const gr = cx.createLinearGradient(x0, y0, x1, y1); gr.addColorStop(0, 'rgba(0,0,0,1)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); cx.fillStyle = gr; cx.fillRect(rx, ry, rw, rh); };
     if (fl) grad(0, 0, w * fl, 0, 0, 0, w * fl, h);
     if (fr) grad(w, 0, w * (1 - fr), 0, w * (1 - fr), 0, w * fr, h);
     if (fb) grad(0, h, 0, h * (1 - fb), 0, h * (1 - fb), w, h * fb);
+    if (ft) grad(0, 0, 0, h * ft, 0, 0, w, h * ft);
     cx.globalCompositeOperation = 'source-over';
   }
   if (params.none) return finish(cv, cx, w, h, null, params.rowFrac ?? 0.03);
