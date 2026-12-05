@@ -1,7 +1,24 @@
 // 演出を書くための道具（キーフレーム・歩く・水の中・吹き出し用の頭の位置など）
-import { V, drawItem, ptOf, shadow, clipAbove } from './view.js';
+import { V, drawItem, ptOf, shadow, clipAbove, mixCam, frame } from './view.js';
 import { SPR } from './assets.js';
 import { clamp, lerp, E, TAU } from './util.js';
+
+// カメラのキーフレーム：[[t, cam], ...]（地平線 hz もいっしょに）
+export function camK(t, keys) {
+  if (t <= keys[0][0]) return keys[0][1];
+  for (let i = 1; i < keys.length; i++) {
+    if (t <= keys[i][0]) {
+      const p = E.io((t - keys[i - 1][0]) / Math.max(1e-6, keys[i][0] - keys[i - 1][0]));
+      const a = keys[i - 1][1], b = keys[i][1];
+      const c = mixCam(a, b, p); c.hz = lerp(a.hz ?? 0.42, b.hz ?? 0.42, p);
+      return c;
+    }
+  }
+  return keys[keys.length - 1][1];
+}
+export const withHz = (c, hz) => Object.assign(c, { hz });
+// 地面ぞろえの枠（x0..x1 と 高さ yT が入る）
+export const fr = (x0, x1, y0, y1, hz, m) => { const c = frame(x0, x1, y0, y1, m); c.hz = hz ?? 0.42; return c; };
 
 // キーフレーム： K(t, [[t0,v0],[t1,v1,ease?],...])
 export function K(t, keys, ease = E.io) {
@@ -79,6 +96,28 @@ export function clipInMouth(g, cx, cy, rx, ry, up = 50) {
   g.lineTo(X - RX, Y - up * V.ppm);
   g.closePath(); g.clip();
 }
+
+// 楕円の口の手前のふちより下だけ（容器の手前の壁を、中に入ったものの上に描き直すとき）
+export function clipBelowMouth(g, cx, cy, rx, ry) {
+  g.save(); g.beginPath();
+  const X = V.sx(cx), Y = V.sy(cy), RX = rx * V.ppm, RY = ry * V.ppm;
+  g.moveTo(X - RX, Y);
+  g.ellipse(X, Y, RX, RY, 0, Math.PI, 0, true);
+  g.lineTo(X + RX, V.H + 10); g.lineTo(X - RX, V.H + 10);
+  g.closePath(); g.clip();
+}
+// 遠くから見ても見つけられる目印（画面の大きさで描く白い輪）
+export function spot(g, x, y, t, a = 1) {
+  const X = V.sx(x), Y = V.sy(y);
+  const r = 34 + 6 * Math.sin(t * 5);
+  g.save(); g.globalAlpha = a;
+  g.strokeStyle = 'rgba(255,255,255,0.95)'; g.lineWidth = 5;
+  g.shadowColor = 'rgba(0,0,0,0.35)'; g.shadowBlur = 8;
+  g.beginPath(); g.arc(X, Y, r, 0, TAU); g.stroke();
+  g.restore();
+}
+// 写真の割合 → 外わく基準
+export function bu(id, u, v) { const sp = SPR[id]; return [(u * sp.W - sp.box.x0) / sp.bw, (v * sp.H - sp.box.y0) / sp.bh]; }
 
 // 頭のあたりの点（写真の目の位置、なければ外わくの上の前より）
 export function headOf(id, o) {

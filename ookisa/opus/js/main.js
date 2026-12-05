@@ -43,7 +43,7 @@ const S = {
   who(gg, o = {}) {
     const sc = this.sc;
     const L = o.still ? { sx: 1, sy: 1, rot: 0, blink: 0 } : life(sc.who, app.T, sc.seed || 0, o.lifeK ?? 1);
-    const q = Object.assign({ face: 1 }, o);
+    const q = Object.assign({ face: 1, x: 0, y: 0 }, o);
     q.sx = (o.sx ?? 1) * L.sx; q.sy = (o.sy ?? 1) * L.sy; q.rot = (o.rot ?? 0) + L.rot;
     q.blink = Math.max(o.blink ?? 0, L.blink);
     q.s = o.s ?? 1;
@@ -56,7 +56,7 @@ const S = {
     drawItem(gg, sc.who, q);
   },
   item(gg, o = {}) {
-    const q = Object.assign({}, o);
+    const q = Object.assign({ x: 0, y: 0 }, o);
     q.s = (o.s ?? 1) * this.s;
     q.alpha = (o.alpha ?? 1) * this.fade;
     if (o.shadow !== false && !o.rot) {
@@ -223,11 +223,20 @@ function render() {
   if (st.mode === 'fly') {
     const pl = playOf(st), pc = placeOf(pl);
     const d = dims(S.it, S.s);
-    const [bx, by] = ptOf(S.it, Object.assign({ s: S.s }, pc), 0.5, 1);
     const e = E.io(clamp(st.fly));
-    const x = lerp(st.from.cx, V.sx(bx), e), y = lerp(st.from.by, V.sy(by), e) - hop(e, V.H * 0.18);
-    const h = Math.exp(lerp(Math.log(st.from.hpx), Math.log(Math.max(1, d.h * V.ppm)), E.i(e)));
-    drawMini(g, S.it, x, y, h, { flip: pc.face ? (SPR[S.it].meta.face || 1) !== pc.face : !!pc.flip });
+    const flip = pc.face ? (SPR[S.it].meta.face || 1) !== pc.face : !!pc.flip;
+    if (pc.rot) {
+      // 横だおしで置くもの：中心をあわせて回して飛ばす
+      const [bx, by] = ptOf(S.it, Object.assign({ s: S.s }, pc), 0.5, 0.5);
+      const x = lerp(st.from.cx, V.sx(bx), e), y = lerp(st.from.by - st.from.hpx / 2, V.sy(by), e) - hop(e, V.H * 0.18);
+      const h = Math.exp(lerp(Math.log(st.from.hpx), Math.log(Math.max(1, d.w * V.ppm)), E.i(e)));
+      drawMini(g, S.it, x, y, h * d.h / d.w, { flip, rot: -pc.rot, ax: 0.5, ay: 0.5 });
+    } else {
+      const [bx, by] = ptOf(S.it, Object.assign({ s: S.s }, pc), 0.5, 1);
+      const x = lerp(st.from.cx, V.sx(bx), e), y = lerp(st.from.by, V.sy(by), e) - hop(e, V.H * 0.18);
+      const h = Math.exp(lerp(Math.log(st.from.hpx), Math.log(Math.max(1, d.h * V.ppm)), E.i(e)));
+      drawMini(g, S.it, x, y, h, { flip });
+    }
   }
   drawButtons(g, st, app.T, SCENES.filter(s => Zukan.has(s.id)).length, SCENES.length);
   // シール（図鑑へ飛ぶ）

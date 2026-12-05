@@ -56,7 +56,7 @@ function rrect(g, x, y, w, h, r) {
 export function cardSizes(sc) {
   const L = sc.cands.map(c => { const d = dims(c.item, c.s ?? 1); return Math.log(Math.max(d.w, d.h)); });
   const lo = Math.min(...L), hi = Math.max(...L);
-  return L.map(l => 0.42 + 0.58 * (hi > lo ? (l - lo) / (hi - lo) : 1));
+  return L.map(l => 0.32 + 0.68 * (hi > lo ? (l - lo) / (hi - lo) : 1));
 }
 export function drawCards(g, sc, st, t) {
   const off = UI.trayOffset();
@@ -94,15 +94,14 @@ export function drawCards(g, sc, st, t) {
     const m = inner * sizes[ci];
     const sp = SPR[cand.item];
     if (sp) {
-      const asp = sp.bw / sp.bh;
-      let hpx = asp > 1 ? m / asp : m;
-      if (hpx * asp > c.w * 0.86) hpx = c.w * 0.86 / asp;
+      const r = cardFit(cand, m, c.w);
       const by = c.h / 2 - 22 * u;
       // 床のかげ
       g.fillStyle = 'rgba(80,60,40,0.16)';
-      g.beginPath(); g.ellipse(0, by, Math.min(c.w * 0.42, hpx * asp * 0.55), 8 * u, 0, 0, TAU); g.fill();
+      g.beginPath(); g.ellipse(0, by, Math.min(c.w * 0.42, r.w * 0.55), 8 * u, 0, 0, TAU); g.fill();
       g.globalAlpha = out ? 0.16 : 1;
-      drawMini(g, cand.item, 0, by, hpx, { sil: out, rot: cand.cardRot || 0 });
+      if (r.turn) drawMini(g, cand.item, 0, by - r.h / 2, r.hpx, { sil: out, rot: -cand.cardRot, ax: 0.5, ay: 0.5 });
+      else drawMini(g, cand.item, 0, by, r.hpx, { sil: out });
       g.globalAlpha = 1;
     }
     g.restore();
@@ -124,11 +123,17 @@ export function cardItemRect(sc, i, ci) {
   const sizes = cardSizes(sc);
   const inner = Math.min(c.w, c.h) * 0.78;
   const m = inner * sizes[ci];
-  const sp = SPR[sc.cands[ci].item];
-  const asp = sp.bw / sp.bh;
-  let hpx = asp > 1 ? m / asp : m;
-  if (hpx * asp > c.w * 0.86) hpx = c.w * 0.86 / asp;
-  return { cx: c.x + c.w / 2, by: c.y + c.h - 22 * u + UI.trayOffset(), hpx };
+  const r = cardFit(sc.cands[ci], m, c.w);
+  return { cx: c.x + c.w / 2, by: c.y + c.h - 22 * u + UI.trayOffset(), hpx: r.h, turn: r.turn };
+}
+// カードの中の絵の大きさ（cardRot で横だおしの絵は縦横を入れかえる）。hpx は drawMini に渡す値、w/h は見た目の幅と高さ
+export function cardFit(cand, m, cw) {
+  const sp = SPR[cand.item];
+  const turn = !!cand.cardRot;
+  const asp = turn ? sp.bh / sp.bw : sp.bw / sp.bh;
+  let h = asp > 1 ? m / asp : m;
+  if (h * asp > cw * 0.86) h = cw * 0.86 / asp;
+  return { turn, w: h * asp, h, hpx: turn ? h * sp.bh / sp.bw : h };
 }
 
 // ---- 思い浮かべの吹き出し ----

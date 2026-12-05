@@ -1,26 +1,11 @@
 // 12の場面：だれが・なにをしたい・候補3つ（小さすぎ／ちょうどいい／大きすぎ）と、それぞれの結果
-import { K, gait, life, underwater, ripples, puddle, clipInMouth, headOf, drawItem, ptOf, shadow, V, clamp, lerp, E, TAU, waterShimmer, polyOf, POOL_WATER } from './kit.js';
+import { K, gait, life, underwater, ripples, puddle, clipInMouth, headOf, drawItem, ptOf, shadow, V, clamp, lerp, E, TAU, waterShimmer, polyOf, POOL_WATER, camK, withHz } from './kit.js';
 import { frame, mixCam, dims, clipAbove, clipRect } from './view.js';
 import { FX, rand } from './fx.js';
 import { Snd } from './audio.js';
 import { P, hop, wob, arc } from './util.js';
 import { SPR } from './assets.js';
-
-// 家のカメラから別のカメラへ（a〜b秒で）
-const camK = (t, keys) => {
-  // keys: [[t, cam], ...]
-  if (t <= keys[0][0]) return keys[0][1];
-  for (let i = 1; i < keys.length; i++) {
-    if (t <= keys[i][0]) {
-      const p = E.io((t - keys[i - 1][0]) / (keys[i][0] - keys[i - 1][0]));
-      const a = keys[i - 1][1], b = keys[i][1];
-      const c = mixCam(a, b, p); c.hz = lerp(a.hz ?? 0.42, b.hz ?? 0.42, p);
-      return c;
-    }
-  }
-  return keys[keys.length - 1][1];
-};
-const withHz = (c, hz) => Object.assign(c, { hz });
+import { DOG, ELEPHANT, GIRL } from './scenes_a.js';
 
 // ====================================================================================
 // 1. ねこ × おふろ（コップ／バケツ／プール）
@@ -163,9 +148,7 @@ function tmpScene(id, who, wish, bg, items, view) {
 
 export const SCENES = [
   CAT,
-  tmpScene('dog-house', 'dog', 'house', 'yard', [['house', 0.04, 'small'], ['house', 0.13, 'right'], ['house', 1, 'big']], [-1, 2.4, 1.7]),
-  tmpScene('elephant-bath', 'elephant', 'bath', 'zoo', [['bathtub', 1, 'small'], ['pool', 1, 'right'], ['pool', 6, 'big']], [-4, 9, 7]),
-  tmpScene('girl-icecream', 'girl', 'icecream', 'park', [['icecream', 0.25, 'small'], ['icecream', 1, 'right'], ['icecream', 14, 'big']], [-0.8, 2.4, 2.4]),
+  DOG, ELEPHANT, GIRL,
   tmpScene('giraffe-ride', 'giraffe', 'ride', 'road', [['car', 1, 'small'], ['bus', 1, 'right'], ['shinkansen', 1, 'big']], [-4, 10, 9]),
   tmpScene('ant-carry', 'ant', 'carry', 'soil', [['apple', 0.02, 'small'], ['apple', 0.07, 'right'], ['apple', 1, 'big']], [-0.012, 0.04, 0.025]),
   tmpScene('teddy-futon', 'teddy', 'sleep', 'bedroom', [['futon', 0.12, 'small'], ['futon', 0.45, 'right'], ['futon', 1.15, 'big']], [-0.5, 1.3, 1.0]),
