@@ -49,7 +49,9 @@
     WIND_AGAINST: 1.2,    // 軽い体が風に向かって歩くときの最高の速さ（風より遅いので、少しずつ流される）
     STEP_SMALL: 0.4,      // 重さの面だけ：この高さまでの小さな段差は歩いて乗りこえる（沈んだスイッチ・動く座席のふち）
     // 第5拡張（BRIEF5）：絵の具の泉
-    PAINT_OVERLAP: 0.3    // 泉に「乗っている」とみなす重なり幅（1マスでも乗れば身体まるごと塗り替わる）
+    PAINT_OVERLAP: 0.3,   // 泉に「乗っている」とみなす重なり幅（1マスでも乗れば身体まるごと塗り替わる）
+    // 第6拡張（BRIEF6）：色のカーテン
+    CURTAIN_OVERLAP: 0.3  // 違う色のカーテンに「押し当たっている」とみなす辺の重なり幅（型パネルと同じ）
   };
   CFG.JUMP_V = Math.sqrt(2 * CFG.G_UP * CFG.JUMP_HEIGHT);
 
@@ -79,13 +81,16 @@
   // 第5拡張： def.paints = { 英大文字: '色' } の文字は「絵の具の泉」（床の一部で固い。上に乗ると、その色に塗り替わる）
   //           def.exit = { size: マス数, color: '色', shape: '型の文字' }（ちょうど判定のゴール。書いた条件をすべて満たす体だけが入れる）
   //           shape の型の文字は、その形の体がゴールに触れるときにいる場所に置く（絵だけ。パネルは要らない）
+  // 第6拡張： def.curtains = { 英大文字: '色' } の文字は「色のカーテン」（grid 値 6。縦向き）。
+  //           体・ブロックは、自分と同じ色のカーテンを素通りし、違う色のカーテンは壁・床として固い。
+  //           シーソーの座席・スイッチの板（色がない）にとっては壁。泉はカーテンの真下・ななめ下に置かない
   function parseLevel(def) {
     var rows = def.map;
     var H = rows.length, W = rows[0].length;
     var grid = new Uint8Array(W * H);
     var pieceCells = {};
     var panelCells = {}, moldCells = {};
-    var panL = [], panR = [], pivot = null, plate = [], gates = [], fountains = [];
+    var panL = [], panR = [], pivot = null, plate = [], gates = [], fountains = [], curtainCells = [];
     var spawn = null, goal = null;
     for (var y = 0; y < H; y++) {
       if (rows[y].length !== W) throw new Error('level ' + def.id + ': row ' + y + ' has width ' + rows[y].length + ' (expected ' + W + ')');
@@ -97,6 +102,7 @@
         else if (ch >= 'a' && ch <= 'z') (pieceCells[ch] = pieceCells[ch] || []).push([x, y]);
         else if (ch >= '1' && ch <= '9') { grid[y * W + x] = 2; (panelCells[ch] = panelCells[ch] || []).push([x, y]); }
         else if (def.paints && def.paints[ch]) { grid[y * W + x] = 5; fountains.push({ x: x, y: y, color: def.paints[ch] }); }
+        else if (def.curtains && def.curtains[ch]) { grid[y * W + x] = 6; curtainCells.push({ x: x, y: y, color: def.curtains[ch] }); }
         else if (ch >= 'A' && ch <= 'Z') (moldCells[ch] = moldCells[ch] || []).push([x, y]);
         else if (ch === '<') panL.push([x, y]);
         else if (ch === '>') panR.push([x, y]);
@@ -107,6 +113,24 @@
       }
     }
     if (!spawn || !goal) throw new Error('level ' + def.id + ': needs P and G');
+    // 第6拡張：カーテンの色と、泉との位置（カーテンに重なったまま塗り替わる配置を作らない）
+    Object.keys(def.curtains || {}).forEach(function (k) {
+      if (['yellow', 'blue', 'red'].indexOf(def.curtains[k]) < 0) throw new Error('level ' + def.id + ': curtain ' + k + ' has bad color');
+      if (def.paints && def.paints[k]) throw new Error('level ' + def.id + ': ' + k + ' is both fountain and curtain');
+    });
+    curtainCells.forEach(function (q) {
+      for (var dx = -1; dx <= 1; dx++) {
+        var cx = q.x + dx, cy = q.y + 1;
+        if (cy < H && cx >= 0 && cx < W && grid[cy * W + cx] === 5) throw new Error('level ' + def.id + ': fountain under curtain at ' + cx + ',' + cy);
+      }
+    });
+    // 縦にならんだ同じ色のマスを1枚のカーテンにまとめる（描画用）
+    var curtains = [];
+    curtainCells.slice().sort(function (a, b) { return a.x - b.x || a.y - b.y; }).forEach(function (q) {
+      var last = curtains[curtains.length - 1];
+      if (last && last.x === q.x && last.color === q.color && last.y1 === q.y - 1) last.y1 = q.y;
+      else curtains.push({ id: curtains.length, x: q.x, y0: q.y, y1: q.y, color: q.color });
+    });
     var blocks = [];
     var id = 0;
     Object.keys(pieceCells).sort().forEach(function (k) {
@@ -150,7 +174,7 @@
     return {
       W: W, H: H, grid: grid, blocks: blocks, spawn: spawn, goal: goal, heroColor: def.heroColor || 'yellow', panels: panels,
       seesaw: panL.length ? { left: panL, right: panR, pivot: pivot } : null, plate: plate.length ? plate : null, gates: gates,
-      fountains: fountains, exit: exit
+      fountains: fountains, exit: exit, curtains: curtains, curtainCells: curtainCells
     };
   }
 
@@ -274,7 +298,8 @@
     this.clearT = 0;
     this.finished = false;
     this._relCache = null;
-    this.stats = { merges: 0, detaches: 0, respawns: 0, jumps: 0, transfers: 0, pushes: 0, breaks: 0, bounces: 0, gates: 0, paints: 0 };
+    this.stats = { merges: 0, detaches: 0, respawns: 0, jumps: 0, transfers: 0, pushes: 0, breaks: 0, bounces: 0, gates: 0, paints: 0,
+      curtainPasses: 0, curtainBumps: 0, paintHolds: 0 };
     this._refusing = false;
     // 第5拡張：絵の具の泉（マスの番号 → 色）
     this.fountains = L.fountains;
@@ -282,6 +307,11 @@
     this.exitMatched = false;
     this.paintAt = {};
     for (var fi = 0; fi < L.fountains.length; fi++) this.paintAt[L.fountains[fi].y * L.W + L.fountains[fi].x] = L.fountains[fi].color;
+    // 第6拡張：色のカーテン（マスの番号 → 色）。inCurtain は、今カーテンの中にいるもの（id → カーテンの色）
+    this.curtains = L.curtains;
+    this.curtainAt = {};
+    for (var ci = 0; ci < L.curtainCells.length; ci++) this.curtainAt[L.curtainCells[ci].y * L.W + L.curtainCells[ci].x] = L.curtainCells[ci].color;
+    this.inCurtain = {};
     // 第4拡張：動く床（シーソーの座席・スイッチの板）、扉、風
     this.platforms = [];
     this.seesaw = null;
@@ -322,10 +352,13 @@
     this.events.push(e);
   };
 
-  World.prototype.solid = function (c, r) {
+  // pass：動いているものの色。その色のカーテン（grid=6）だけは固くない（第6拡張）。色のないもの（動く床など）には壁
+  World.prototype.solid = function (c, r, pass) {
     if (c < 0 || c >= this.W || r < 0) return true;
     if (r >= this.H) return false; // 下は奈落
-    return this.grid[r * this.W + c] !== 0; // 1＝壁、2＝まだ壊れていない壁パネル
+    var v = this.grid[r * this.W + c];
+    if (v === 6) return this.curtainAt[r * this.W + c] !== pass;
+    return v !== 0; // 1＝壁、2＝まだ壊れていない壁パネル、3＝閉じた扉、4＝支点、5＝泉
   };
 
   World.prototype.bodyRel = function () {
@@ -339,9 +372,12 @@
     return rel;
   };
 
+  // 体のマス（絶対座標）。pass に体の色をつける（カーテンを通れるかどうかを、当たり判定がこの色で決める）
   World.prototype.bodyAbs = function (x, y) {
     var b = this.body;
-    return absCells(this.bodyRel(), x === undefined ? b.x : x, y === undefined ? b.y : y);
+    var out = absCells(this.bodyRel(), x === undefined ? b.x : x, y === undefined ? b.y : y);
+    out.pass = b.color;
+    return out;
   };
 
   World.prototype.bodyBounds = function () {
@@ -355,7 +391,9 @@
   };
 
   World.prototype.blockAbs = function (B, x, y) {
-    return absCells(B.cells, x === undefined ? B.x : x, y === undefined ? B.y : y);
+    var out = absCells(B.cells, x === undefined ? B.x : x, y === undefined ? B.y : y);
+    out.pass = B.color;
+    return out;
   };
 
   // 体から見た障害物（ブロックとゴール）
@@ -408,7 +446,7 @@
     var limit = Math.abs(d);
     var tileLimit = limit;
     var hit = null;
-    var i, c, r, l, t;
+    var i, c, r, l, t, pass = cells.pass;
     for (i = 0; i < cells.length && !noTiles; i++) {
       l = cells[i][0]; t = cells[i][1];
       if (axis === 0) {
@@ -417,13 +455,13 @@
           var R = l + 1;
           c = Math.floor(R - E) + 1;
           while (c - R < tileLimit) {
-            if (this.solidCol(c, r0, r1)) { tileLimit = Math.max(0, c - R); break; }
+            if (this.solidCol(c, r0, r1, pass)) { tileLimit = Math.max(0, c - R); break; }
             c++;
           }
         } else {
           c = Math.floor(l + E) - 1;
           while (l - (c + 1) < tileLimit) {
-            if (this.solidCol(c, r0, r1)) { tileLimit = Math.max(0, l - (c + 1)); break; }
+            if (this.solidCol(c, r0, r1, pass)) { tileLimit = Math.max(0, l - (c + 1)); break; }
             c--;
           }
         }
@@ -433,13 +471,13 @@
           var Bt = t + 1;
           r = Math.floor(Bt - E) + 1;
           while (r - Bt < tileLimit) {
-            if (this.solidRow(r, c0, c1)) { tileLimit = Math.max(0, r - Bt); break; }
+            if (this.solidRow(r, c0, c1, pass)) { tileLimit = Math.max(0, r - Bt); break; }
             r++;
           }
         } else {
           r = Math.floor(t + E) - 1;
           while (t - (r + 1) < tileLimit) {
-            if (this.solidRow(r, c0, c1)) { tileLimit = Math.max(0, t - (r + 1)); break; }
+            if (this.solidRow(r, c0, c1, pass)) { tileLimit = Math.max(0, t - (r + 1)); break; }
             r--;
           }
         }
@@ -470,21 +508,22 @@
     return s * limit;
   };
 
-  World.prototype.solidCol = function (c, r0, r1) {
-    for (var r = r0; r <= r1; r++) if (this.solid(c, r)) return true;
+  World.prototype.solidCol = function (c, r0, r1, pass) {
+    for (var r = r0; r <= r1; r++) if (this.solid(c, r, pass)) return true;
     return false;
   };
-  World.prototype.solidRow = function (r, c0, c1) {
-    for (var c = c0; c <= c1; c++) if (this.solid(c, r)) return true;
+  World.prototype.solidRow = function (r, c0, c1, pass) {
+    for (var c = c0; c <= c1; c++) if (this.solid(c, r, pass)) return true;
     return false;
   };
 
   World.prototype.overlaps = function (cells, rects) {
+    var pass = cells.pass;
     for (var i = 0; i < cells.length; i++) {
       var l = cells[i][0], t = cells[i][1];
       var c0 = Math.floor(l + E), c1 = Math.floor(l + 1 - E);
       var r0 = Math.floor(t + E), r1 = Math.floor(t + 1 - E);
-      for (var r = r0; r <= r1; r++) for (var c = c0; c <= c1; c++) if (this.solid(c, r)) return true;
+      for (var r = r0; r <= r1; r++) for (var c = c0; c <= c1; c++) if (this.solid(c, r, pass)) return true;
       for (var k = 0; k < rects.length; k++) {
         var ol = rects[k][0], ot = rects[k][1];
         if (l < ol + 1 - E && l + 1 > ol + E && t < ot + 1 - E && t + 1 > ot + E) return true;
@@ -581,6 +620,7 @@
     if (this.fountains.length) this.checkPaint();
     this.checkMerges();
     this.checkPanels(input.dir && input.held ? input.dir : dir);
+    if (this.curtains.length) this.checkCurtains(input.dir && input.held ? input.dir : dir);
     this.checkGoal(input.dir && input.held ? input.dir : dir);
     this.checkPit();
     this.decayOffsets(dt);
@@ -1260,7 +1300,9 @@
       var union = rel.concat(c.nrel);
       var px = c.mode === 'move' ? b.x + c.ex : b.x;
       var py = c.mode === 'move' ? b.y + c.ey : b.y;
-      if (this.overlaps(absCells(union, px, py), rects)) continue;
+      var uc = absCells(union, px, py);
+      uc.pass = b.color; // 合体は同じ色どうしだけ
+      if (this.overlaps(uc, rects)) continue;
       // 確定
       var off = { x: 0, y: 0 };
       if (c.mode === 'move') {
@@ -1333,6 +1375,11 @@
   World.prototype.checkPaint = function () {
     var b = this.body;
     var c = this.paintUnder(this.bodyAbs());
+    // 第6拡張：塗ったあとの色では通れないカーテンに重なっている間は、塗らない（カーテンから出たところで塗る）
+    if (c && c !== b.color && this.curtainConflict(this.bodyAbs(), c)) {
+      if (!this._paintHold) { this._paintHold = true; this.stats.paintHolds++; this.emit('paintHold', { color: c, x: b.x, y: b.y }); }
+      c = null;
+    } else this._paintHold = false;
     if (c && c !== b.color) {
       var from = b.color;
       b.color = c;
@@ -1346,6 +1393,7 @@
       var B = this.blocks[k];
       var cb = this.paintUnder(this.blockAbs(B));
       if (!cb || cb === B.color) continue;
+      if (this.curtainConflict(this.blockAbs(B), cb)) continue;
       var fromB = B.color;
       B.color = cb;
       (B.parts || []).forEach(function (p) { p.color = cb; });
@@ -1354,6 +1402,115 @@
       B.cells.forEach(function (q) { minx = Math.min(minx, q[0]); maxx = Math.max(maxx, q[0]); maxy = Math.max(maxy, q[1]); });
       this.emit('paint', { target: 'block', id: B.id, color: cb, from: fromB, x: B.x + (minx + maxx + 1) / 2, y: B.y + maxy + 1, cells: this.blockAbs(B) });
     }
+  };
+
+  /* ---------- 第6拡張：色のカーテン ---------- */
+  // このマスたちが、color の色では通れないカーテンに少しでも重なっているか
+  World.prototype.curtainConflict = function (cells, color) {
+    for (var i = 0; i < cells.length; i++) {
+      var l = cells[i][0], t = cells[i][1];
+      for (var r = Math.floor(t + E); r <= Math.floor(t + 1 - E); r++) {
+        for (var c = Math.floor(l + E); c <= Math.floor(l + 1 - E); c++) {
+          if (c < 0 || c >= this.W || r < 0 || r >= this.H) continue;
+          var cc = this.curtainAt[r * this.W + c];
+          if (cc && cc !== color) return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  // このマスたちが重なっているカーテン（重なりのいちばん大きいもの）。{ x, y, color, ov } か null
+  World.prototype.curtainOverlap = function (cells) {
+    var best = null;
+    for (var i = 0; i < cells.length; i++) {
+      var l = cells[i][0], t = cells[i][1];
+      for (var r = Math.floor(t + E); r <= Math.floor(t + 1 - E); r++) {
+        for (var c = Math.floor(l + E); c <= Math.floor(l + 1 - E); c++) {
+          if (c < 0 || c >= this.W || r < 0 || r >= this.H) continue;
+          var cc = this.curtainAt[r * this.W + c];
+          if (!cc) continue;
+          var ov = (Math.min(l + 1, c + 1) - Math.max(l, c)) * (Math.min(t + 1, r + 1) - Math.max(t, r));
+          if (!best || ov > best.ov) best = { x: c, y: r, color: cc, ov: ov };
+        }
+      }
+    }
+    return best;
+  };
+
+  // 体と、通れないカーテンとの接し方（横で押し当たっている向き・頭の上）
+  World.prototype.curtainContact = function () {
+    var a = this.bodyAbs(), color = this.body.color, res = { side: 0, up: false, color: null };
+    var sideOv = { '1': 0, '-1': 0 }, upOv = 0, col = { '1': null, '-1': null, up: null };
+    for (var i = 0; i < a.length; i++) {
+      var al = a[i][0], at = a[i][1];
+      var rr = [Math.floor(at + E), Math.floor(at + 1 - E)];
+      for (var s = -1; s <= 1; s += 2) {
+        var c = s > 0 ? Math.round(al + 1) : Math.round(al) - 1;
+        if (Math.abs(s > 0 ? c - (al + 1) : al - (c + 1)) > CFG.TOUCH) continue;
+        for (var r = rr[0]; r <= rr[1]; r++) {
+          if (c < 0 || c >= this.W || r < 0 || r >= this.H) continue;
+          var cc = this.curtainAt[r * this.W + c];
+          if (!cc || cc === color) continue;
+          var ovy = Math.min(at + 1, r + 1) - Math.max(at, r);
+          if (ovy > 0) { sideOv[s] += ovy; col[s] = cc; }
+        }
+      }
+      var ru = Math.round(at) - 1;
+      if (Math.abs(at - (ru + 1)) <= CFG.TOUCH && ru >= 0) {
+        for (var cu = Math.floor(al + E); cu <= Math.floor(al + 1 - E); cu++) {
+          if (cu < 0 || cu >= this.W) continue;
+          var cu2 = this.curtainAt[ru * this.W + cu];
+          if (!cu2 || cu2 === color) continue;
+          upOv += Math.min(al + 1, cu + 1) - Math.max(al, cu);
+          col.up = cu2;
+        }
+      }
+    }
+    if (sideOv['1'] >= CFG.CURTAIN_OVERLAP) { res.side = 1; res.color = col['1']; }
+    else if (sideOv['-1'] >= CFG.CURTAIN_OVERLAP) { res.side = -1; res.color = col['-1']; }
+    if (upOv >= CFG.CURTAIN_OVERLAP) { res.up = true; res.color = res.color || col.up; }
+    return res;
+  };
+
+  // 毎フレーム：通れないカーテンに押し当たったら少し跳ね返す（型パネルと同じ）。
+  // 同じ色のカーテンに入った・出たときに知らせる（波紋と音）
+  World.prototype.checkCurtains = function (dir) {
+    var b = this.body;
+    var c = this.curtainContact();
+    if (c.side !== 0 && dir === c.side && !b.knock && b.bounceCool <= 0) {
+      b.knock = { dir: -c.side, left: CFG.KNOCK_DIST, ground: b.grounded ? b.y : null };
+      b.vx = 0;
+      if (b.grounded) { b.vy = -CFG.KNOCK_HOP; b.grounded = false; b.coyote = 0; }
+      b.bounceCool = CFG.BOUNCE_COOL;
+      this.stats.curtainBumps++;
+      this.emit('curtainBump', { side: c.side, color: c.color, x: b.x, y: b.y, bodyColor: b.color });
+    } else if (c.up && this._bonked && b.bounceCool <= 0) {
+      b.vy = Math.max(b.vy, 2);
+      b.bounceCool = CFG.BOUNCE_COOL;
+      this.stats.curtainBumps++;
+      this.emit('curtainBump', { side: 0, color: c.color, x: b.x, y: b.y, bodyColor: b.color });
+    }
+    // 入った・出た（体はキー 'body'、ブロックは id）
+    var now = {};
+    var ob = this.curtainOverlap(this.bodyAbs());
+    if (ob && ob.ov > 0.05) now.body = ob;
+    for (var i = 0; i < this.blocks.length; i++) {
+      var B = this.blocks[i];
+      var o = this.curtainOverlap(this.blockAbs(B));
+      if (o && o.ov > 0.05) now[B.id] = o;
+    }
+    var k;
+    for (k in now) {
+      if (!this.inCurtain[k]) {
+        this.stats.curtainPasses++;
+        this.emit('curtainIn', { who: k === 'body' ? 'body' : 'block', id: k === 'body' ? -1 : +k, color: now[k].color, x: now[k].x, y: now[k].y });
+      }
+    }
+    for (k in this.inCurtain) {
+      if (!now[k]) this.emit('curtainOut', { who: k === 'body' ? 'body' : 'block', id: k === 'body' ? -1 : +k, color: this.inCurtain[k].color, x: this.inCurtain[k].x, y: this.inCurtain[k].y });
+    }
+    this.inCurtain = now;
   };
 
   // ちょうど判定：ゴールの条件（大きさ・色・形）を今の体がすべて満たしているか。条件のないゴールはいつでも入れる
