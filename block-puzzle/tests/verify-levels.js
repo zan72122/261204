@@ -6,6 +6,8 @@
  * 第5拡張（絵の具の泉）の新面（第19〜34面）は、模範解答・近道の台本に加えて、泉を床に変えた面（＝色を塗れない）では
  * でたらめ操作で一度もクリアできないこと、脳死テスト（届くブロック全部と合体しながら一方向に進むだけ）では必ず詰まること、
  * 各面に、出てくる色すべての泉があること、ちょうど判定のゴールには条件どおりの体しか入れないことを確かめる。
+ * 難易度改修（第6〜18面）：模範解答・近道（貪欲に合体する等）・やり直しの台本を新しい面に合わせて更新し、
+ * 第6〜18面にも脳死テストを当てる。第1〜5面と第19〜34面のデータが改修前と同じことも確かめる。
  * 実行: node block-puzzle/tests/verify-levels.js
  */
 'use strict';
@@ -26,6 +28,27 @@ var canTransferTo = function (letter) { return function (w) { return w.transferT
 var onLedge10 = function (w) { return w.body.y <= 9.01 && w.body.grounded; };
 // 第4拡張：その位置に立っているか
 var at = function (x0, x1, y) { return function (w) { return w.body.grounded && w.body.x >= x0 && w.body.x <= x1 && Math.abs(w.body.y - y) < 0.05; }; };
+// 難易度改修：体の x がそこまで来たか／ブロックがそこまで押されたか／その場で手を離さずに止まる
+var bx = function (x) { return function (w) { return w.body.x >= x; }; };
+var blockAt = function (letter, x) { return function (w) { return w.blocks.some(function (B) { return B.letter === letter && B.x >= x - 0.01; }); }; };
+var S = function (t) { return { still: t }; };
+// 難易度改修：第6〜18面の模範解答の部品（近道・やり直しの台本でも使う）
+var sol6pre = [until(-1, pieces(2), 'collect cc and dd'), L(0.3), until(1, bx(10.5), 'to the tunnel', 6), R(3), D, W(0.25), D, W(0.25), J(1), R(0.3), W(0.8)];
+var sol6 = sol6pre.concat([J(1), R(0.5), W(1.2), until(-1, pieces(2), 'tall', 4), L(3), D, W(0.3), D, W(0.3), L(5)]);
+var sol7 = [R(3), until(1, blockAt('b', 13), 'blue to the wall', 4), W(0.2), X, W(0.2), J(-1), L(0.2), S(0.8), J(1), R(1.5), R(2)];
+var sol8pre = [until(1, canTransferTo('b'), 'next to blue', 3), X, W(0.2)];
+var sol9a = [until(1, blockAt('c', 15), 'c to the step', 6), W(0.2), L(0.25), W(0.3), J(1), R(0.4), W(0.6), J(1), R(0.5), W(0.6)];
+var sol9 = sol9a.concat([until(1, blockAt('b', 18), 'b to the wall', 3), W(0.2), X, W(0.2), J(-1), L(0.2), S(0.8), J(1), R(0.6), W(1)]);
+var sol10pre = [until(-1, canTransferTo('c'), 'next to cc', 3), X, W(0.2), R(5), W(0.2)];
+var sol12pre = [X, W(0.2), J(1), R(0.4), W(0.5), R(6)];
+var sol13pre = [until(1, canTransferTo('b'), 'yellow 3 next to blue', 5), W(0.2)];
+var sol14base = [R(3), W(2.2), J(1), R(0.6), W(0.3), J(1), R(2), J(1), R(1.5)];
+var sol15 = [until(1, pieces(1), 'b first', 3), W(0.2), until(-1, pieces(2), 'then aa', 4), W(0.2), until(1, bx(10), 'on the plate', 4), W(0.4), D, W(0.3), R(6)];
+var wrong15 = [until(-1, pieces(1), 'aa first', 3), W(0.2), until(1, bx(10), 'on the plate', 4), W(0.4), D, W(0.3)];
+var sol16 = [R(0.1), J(1), R(0.4), W(0.6), until(1, bx(8.2), 'cliff edge', 3), J(1), R(2), W(0.5), R(5)];
+var sol17pre = [R(2), W(1.0), X, W(0.2), J(1), R(0.5), W(0.4)];
+var sol18pre = [L(2.5), until(1, bx(7.2), 'to plate', 3), W(0.3), D, W(1.2)];
+var to18seat = [until(1, bx(15.9), 'left seat end', 4), J(1), R(0.6), until(1, bx(21.99), 'chimney', 3)];
 
 var cases = [
   // ---- 第1面 ----
@@ -70,143 +93,91 @@ var cases = [
   { level: 5, name: 'whole body cannot slip out of hole', expect: false,
     script: [until(1, pieces(1), 'pull a'), J(1), until(1, pieces(2), 'pull b'), J(1), R(2), J(1), R(2), J(-1), L(2)] },
 
-  // ---- 第6面 ----
-  { level: 6, name: 'solution: bridge, shed at bump, hop onto b, collect a, tower onto roof', expect: true,
-    script: [until(-1, pieces(2), 'collect c,d'), L(0.3), R(4), D, W(0.25), D, W(0.25), J(1), R(0.25), W(1.2),
-      until(-1, pieces(2), 'collect a'), L(3), D, W(0.3), D, W(0.3), L(5)] },
-  { level: 6, name: 'alt path: one block as pedestal, jump onto roof', expect: true,
-    script: [until(-1, pieces(2), 'collect c,d'), L(0.3), R(4), D, W(0.25), D, W(0.25), J(1), R(0.25), W(1.2),
-      L(0.1), J(-1), L(1.5), W(0.5), D, W(0.3), J(-1), L(4)] },
-  { level: 6, name: 'alt path: left-arm hook (land between bump and a)', expect: true,
-    script: [until(-1, pieces(2), 'collect c,d'), L(0.3), R(4), D, W(0.25), D, W(0.25), J(0), W(0.32), R(0.14), { still: 1.0 },
-      until(1, pieces(2), 'collect a,b'), R(0.4), L(4), D, W(0.3), D, W(0.3), L(5)] },
-  { level: 6, name: 'wide body cannot pass the bump (no merge with a)', expect: false,
-    script: [until(-1, pieces(2), 'collect c,d'), L(0.3), R(4), J(1), R(2)] },
-  { level: 6, name: 'hero alone falls in tunnel gap', expect: false,
-    script: [R(5)] },
+  // ===== 難易度改修：第6〜18面（各面の主題と大枠の地形はそのまま、難易度の軸を後付け。BRIEF-DIFF） =====
+  // 6 細い通路 / 7 順序（軽い形） / 8 貪欲の罠 / 9 順序 / 10 資源ぴったり / 11 形の複雑化（軽い形） / 12 資源ぴったり /
+  // 13 形の複雑化＋順序 / 14 ちょうど判定（軽い形） / 15 順序＋資源ぴったり / 16 貪欲の罠 / 17 順序＋ちょうど判定 / 18 複合ゴール＋貪欲の罠
+  // ---- 第6面 ぜんぶ（難易度改修：細い通路） ----
+  { level: 6, name: 'solution: wide bridge, shed to 1 for the keyhole, grow tall beyond, step onto the roof, shed, walk home', expect: true,
+    script: sol6, check: function (w) { return w.bodyRel().length === 1; } },
+  { level: 6, name: 'keep everything (5 wide): cannot get into the 1-cell keyhole', expect: false,
+    script: [until(-1, pieces(2), 'collect'), L(0.3), until(1, bx(10.5), 'to the tunnel', 6), R(3), J(1), R(1), W(1), J(1), R(1), W(1), L(2), J(-1), L(3)] },
+  { level: 6, name: 'shed only one (3 wide): still too wide for the keyhole', expect: false,
+    script: [until(-1, pieces(2), 'collect'), L(0.3), until(1, bx(10.5), 'to the tunnel', 6), R(3), D, W(0.25), J(1), R(0.3), W(0.8), J(1), R(1), W(1)] },
+  { level: 6, name: 'hero alone falls in the tunnel gap (no bridge)', expect: false,
+    script: [R(2), J(1), R(1), W(1), R(3), J(1), R(1)] },
+  { level: 6, name: 'small beyond the keyhole: cannot climb to the roof without growing tall', expect: false,
+    script: sol6pre.concat([R(0.4), W(0.5), J(-1), L(1), W(1), J(-1), L(2), J(1), L(1)]), mapEdit: { a: '.', b: '.' } },
 
-  // ===== 拡張（BRIEF2）の新面 =====
-  // ---- 第7面 ----
-  { level: 7, name: 'solution: walk to blue, TAP it, walk right, jump onto the ledge', expect: true,
-    script: [until(1, canTransferTo('b'), 'adjacent to b'), W(0.1), T(6.5, 11), W(0.2), R(1.5), J(1), W(1)],
-    check: function (w) { return w.body.color === 'blue' && w.stats.transfers === 1; } },
-  { level: 7, name: 'solution (PC key): transfer key instead of tap', expect: true,
-    script: [R(0.5), W(0.2), X, R(2), J(1), W(1)] },
-  { level: 7, name: 'tap on a far (not adjacent) block does nothing', expect: false,
-    script: [T(6.5, 11), W(0.5), T(6.5, 12), W(0.5)],
-    check: function (w) { return w.body.color === 'yellow' && w.stats.transfers === 0; } },
-  { level: 7, name: 'tap on the wall / empty space does nothing', expect: false,
-    script: [until(1, canTransferTo('b'), 'adjacent to b'), T(3, 14), W(0.2), T(10, 8), W(0.2)],
-    check: function (w) { return w.body.color === 'yellow' && w.stats.transfers === 0; } },
-  { level: 7, name: 'yellow alone cannot jump onto the ledge', expect: false,
-    script: [R(0.3), J(1), R(1.5), W(0.5), J(1), R(2), J(1), R(2)] },
-  { level: 7, name: 'yellow pushes blue to the ledge but cannot climb it', expect: false,
-    script: [R(3), J(1), W(1), L(0.15), J(1), R(1)],
-    check: function (w) { return w.stats.pushes > 0 && w.stats.merges === 0; } },
-  { level: 7, name: 'transfer back: tap the yellow again and the eyes return', expect: false,
-    script: [until(1, canTransferTo('b'), 'adjacent to b'), T(6.5, 11), W(0.3), T(5.5, 12.5), W(0.3)],
-    check: function (w) { return w.body.color === 'yellow' && w.stats.transfers === 2 && w.blocks.length === 1 && w.blocks[0].letter === 'b'; } },
+  // ---- 第7面 のりうつり（難易度改修：順序の依存・軽い形） ----
+  { level: 7, name: 'solution: push blue to the wall first, transfer, hop on the yellow, jump to the ledge', expect: true, script: sol7 },
+  { level: 7, name: 'solution by touch: tap the blue after pushing it', expect: true,
+    script: [R(3), until(1, blockAt('b', 13), 'blue to the wall', 4), W(0.2), T(13, 11), W(0.2), J(-1), L(0.2), S(0.8), J(1), R(1.5), R(2)] },
+  { level: 7, name: 'transfer first (blue stays far): blue alone cannot reach the ledge', expect: false,
+    script: [R(0.3), W(0.2), X, W(0.2), R(3), J(1), R(1), W(1), L(3), J(-1), L(2)] },
+  { level: 7, name: 'yellow alone pushes blue and jumps: too low', expect: false,
+    script: [R(8), J(1), R(1), W(0.5), J(1), R(2)] },
+  { level: 7, name: 'recover: transfer first, tap back to yellow, then push and transfer', expect: true,
+    script: [R(0.3), W(0.2), X, W(0.3), X, W(0.3)].concat(sol7) },
 
-  // ---- 第8面 ----
-  { level: 8, name: 'solution: tap blue, walk over the 3 blue in the trenches, jump the wall', expect: true,
-    script: [R(0.2), W(0.1), X, R(5), W(0.3), J(1), R(1), W(1)],
-    check: function (w) { return w.stats.merges === 3; } },
-  { level: 8, name: 'alt order: push blue to the wall first, then transfer, collect, jump', expect: true,
-    script: [R(6), W(0.2), X, until(-1, pieces(3), 'merge 3', 8), R(5), J(1), R(1), W(1)] },
-  { level: 8, name: 'yellow never merges blue; will-less blues never merge each other', expect: false,
-    script: [R(8), W(0.5)],
-    check: function (w) { return w.stats.merges === 0 && w.blocks.length === 4 && w.body.pieces.length === 0; } },
-  { level: 8, name: 'yellow pushes blue to the wall, stands on it, still too low', expect: false,
-    script: [R(6), L(0.3), J(1), R(0.5), W(0.5), J(1), R(1)] },
+  // ---- 第8面 つながる（難易度改修：貪欲の罠） ----
+  { level: 8, name: 'solution: tap blue, walk over the trench blues, detach one at the low ceiling, 3 tall jumps to the goal', expect: true,
+    script: sol8pre.concat([R(5), D, W(0.5), R(5), J(1), R(0.6), W(1)]), check: function (w) { return w.bodyRel().length === 3; } },
+  { level: 8, name: 'greedy: all 3 trench blues make 4 tall, stuck under the low ceiling', expect: false,
+    script: sol8pre.concat([R(8), J(1), R(1), W(1), R(3), J(1), R(1)]), check: function (w) { return w.body.x < 13; } },
+  { level: 8, name: 'shed too much (2 tall): the goal is too high', expect: false,
+    script: sol8pre.concat([R(5), D, W(0.5), D, W(0.5), R(5), J(1), R(0.6), W(1), J(1), R(1)]) },
+  { level: 8, name: 'yellow alone cannot reach', expect: false, script: [R(10), J(1), R(1), W(1)] },
 
-  // ---- 第9面 ----
-  { level: 9, name: 'solution: tap blue in the alcove, push yellow out, tap back, climb blue, jump to ledge', expect: true,
-    script: [R(4), W(0.2), X, L(0.5), W(0.3), X, W(0.2), J(1), R(0.4), W(0.6), J(1), R(3)],
-    check: function (w) { return w.body.color === 'yellow' && w.stats.transfers === 2; } },
-  { level: 9, name: 'yellow cannot use the blue while it sits in the alcove', expect: false,
-    script: [R(4), J(1), R(1), W(0.5), J(1), R(2)] },
-  { level: 9, name: 'blue body climbing on the yellow is not enough (must return)', expect: false,
-    script: [R(4), W(0.2), X, L(0.5), W(0.3), J(-1), L(0.2), W(0.8), J(1), R(2), J(1), R(3)] },
+  // ---- 第9面 くぼみ（難易度改修：順序の依存） ----
+  { level: 9, name: 'solution: push c to the step, hop up to the shelf, push b to the wall, tap b, hop on yellow, jump to the goal', expect: true, script: sol9 },
+  { level: 9, name: 'transfer to blue right away and walk: cannot climb', expect: false,
+    script: [R(1), X, W(0.2), R(8), J(1), R(1), W(1)] },
+  { level: 9, name: 'transfer before pushing b to the wall: yellow is not where the step should be', expect: false,
+    script: sol9a.concat([X, W(0.2), R(1), J(1), W(1), J(-1), L(0.2), S(0.8), J(0), W(1), J(1), R(1)]) },
+  { level: 9, name: 'yellow alone pushes b to the wall and jumps from it: too low', expect: false,
+    script: sol9a.concat([until(1, blockAt('b', 18), 'b to the wall', 3), W(0.2), L(0.3), J(1), R(0.5), W(0.8), J(1), R(1), W(1)]) },
 
-  // ---- 第10面 ----
-  { level: 10, name: 'solution: push blue to the step, climb, tap blue, merge 2, jump the wall', expect: true,
-    script: [R(2.5), L(0.15), J(1), W(0.5), J(1), until(1, onLedge10, 'on ledge', 3), until(1, canTransferTo('b'), 'adjacent to b', 4), X,
-      until(-1, pieces(2), 'merge d,e', 4), R(4), J(1), W(1)],
-    check: function (w) { return w.stats.merges === 2 && w.stats.pushes > 0; } },
-  { level: 10, name: 'solution by touch taps (tap b on the ledge)', expect: true,
-    script: [R(2.5), L(0.15), J(1), W(0.5), J(1), until(1, onLedge10, 'on ledge', 3), until(1, canTransferTo('b'), 'adjacent to b', 4), W(0.1),
-      function (w) { var B = w.blocks.filter(function (q) { return q.letter === 'b'; })[0]; return T(B.x + 0.5, B.y + 0.5); },
-      until(-1, pieces(2), 'merge d,e', 4), R(4), J(1), W(1)] },
-  { level: 10, name: 'yellow alone cannot reach the ledge', expect: false,
-    script: [R(3), J(1), R(1), J(1), R(1)] },
-  { level: 10, name: 'yellow pushes the blue b to the wall and jumps from it: too low', expect: false,
-    script: [R(2.5), L(0.15), J(1), W(0.5), J(1), until(1, onLedge10, 'on ledge', 3), R(4), L(0.15), J(1), R(0.5), W(0.4), J(1), R(1)] },
+  // ---- 第10面 いろいろ（難易度改修：資源ぴったり） ----
+  { level: 10, name: 'solution: tap blue 2, push yellow to the wall as a step, jump up, merge blue 2 (4 wide), cross the hole', expect: true,
+    script: sol10pre.concat([J(1), R(1), W(0.5), R(10)]), check: function (w) { return w.bodyRel().length === 4; } },
+  { level: 10, name: 'trap: yellow uses blue cc as the step, then only blue 2 is left (falls into the hole)', expect: false,
+    script: [J(-1), L(0.7), W(0.6), until(1, blockAt('c', 7), 'cc to the wall', 5), W(0.2), L(0.3), W(0.2), J(1), R(0.3), W(0.6), J(1), R(0.6), W(0.6),
+      until(1, canTransferTo('b'), 'next to b', 4), X, W(0.2), R(10)] },
+  { level: 10, name: 'blue cc without bb, jumping again and again: too narrow to cross the hole', expect: false, mapEdit: { b: '.' },
+    script: sol10pre.concat([J(1), R(1), W(0.5), R(1), J(1), R(0.3), J(1), R(0.3), J(1), R(0.3), J(1), R(3)]) },
+  { level: 10, name: 'yellow alone cannot reach', expect: false, script: [R(3), J(1), R(1), W(1), R(10)] },
 
-  // ===== 第3拡張（BRIEF3）：型が合うと壁パネルが壊れる =====
-  // ---- 第11面 かたち（型＝横3） ----
-  { level: 11, name: 'solution: right (bounced as 1x2), back left for b, right as 1x3 -> panel breaks', expect: true,
-    script: [R(3), W(0.3), until(-1, pieces(2), 'get b'), R(4), W(0.5)],
-    check: function (w) { return w.stats.breaks === 1 && w.stats.bounces >= 1 && broken(w, '1'); } },
-  { level: 11, name: 'alt order: left first for b, then right (no bounce needed)', expect: true,
-    script: [L(1.5), R(5), W(0.5)],
-    check: function (w) { return w.stats.breaks === 1 && w.stats.bounces === 0; } },
-  { level: 11, name: 'wrong shape (1x2) only bounces: panel stays, no progress', expect: false,
-    script: [R(6), W(0.5)],
-    check: function (w) { return w.stats.breaks === 0 && w.stats.bounces >= 2 && !broken(w, '1') && w.body.x < 15; } },
-  { level: 11, name: '1x3 then detach one (1x2): bounces again, panel stays', expect: false,
-    script: [until(1, pieces(1), 'get a'), until(-1, pieces(2), 'get b'), D, W(0.2), R(6), W(0.8)],
-    check: function (w) { return w.stats.breaks === 0 && w.stats.bounces >= 1 && !broken(w, '1'); } },
-  { level: 11, name: 'holding into the panel 15s: bounces stay bounded, never fall or lose shape', expect: false,
-    script: [R(15), W(0.8)],
-    check: function (w) {
-      return w.stats.breaks === 0 && w.stats.respawns === 0 && w.stats.detaches === 0 && w.body.pieces.length === 1 &&
-        w.body.grounded && w.stats.bounces >= 10 && w.stats.bounces <= 15 / 0.6 + 2 && w.body.x > 11;
-    } },
-  { level: 11, name: 'jumping into the panel again and again: still nothing breaks', expect: false,
-    script: [R(2.2), J(1), R(0.6), J(1), R(0.6), J(1), R(0.6), J(1), R(0.6), W(0.5)],
-    check: function (w) { return w.stats.breaks === 0 && w.stats.respawns === 0 && w.body.pieces.length === 1 && w.body.grounded; } },
-  { level: 11, name: 'a broken panel stays broken; restarting the level restores it', expect: false,
-    script: [L(1.5), until(1, function (w) { return w.stats.breaks > 0; }, 'break', 6), L(1.5), W(0.5)],
-    check: function (w) {
-      var stays = broken(w, '1') && w.grid[12 * w.W + 15] === 0;
-      w.reset();
-      return stays && !broken(w, '1') && w.grid[12 * w.W + 15] === 2 && w.stats.breaks === 0;
-    } },
+  // ---- 第11面 かたち（難易度改修：形の複雑化。型＝┐） ----
+  { level: 11, name: 'solution: merge b on the left (1x2), hop onto a so it sticks below -> the ┐ breaks the panel', expect: true,
+    script: [until(-1, pieces(1), 'b'), W(0.2), until(1, bx(7), 'run-up', 3), J(1), R(0.2), S(0.8), R(6)], check: function (w) { return w.stats.breaks === 1; } },
+  { level: 11, name: 'greedy: walk into a from the side (1x3): bounces, panel stays', expect: false,
+    script: [until(-1, pieces(1), 'b'), R(8), L(1), R(3)], check: function (w) { return w.stats.bounces > 0 && w.stats.breaks === 0; } },
+  { level: 11, name: 'other order: hop onto a first, then b: wrong shape', expect: false,
+    script: [R(1.2), J(1), R(0.3), W(0.8), L(4), R(8)], check: function (w) { return w.stats.breaks === 0; } },
 
-  // ---- 第12面 つくる（型＝縦3） ----
-  { level: 12, name: 'solution: walk to blue, tap it, walk right over the 2 blue in the trenches -> 3 tall -> break', expect: true,
-    script: [until(1, canTransferTo('b'), 'adjacent to b', 3), W(0.1),
-      function (w) { var B = w.blocks.filter(function (q) { return q.letter === 'b'; })[0]; return T(B.x + 0.5, B.y + 0.5); },
-      W(0.2), R(5), W(0.5)],
-    check: function (w) { return w.body.color === 'blue' && w.stats.merges === 2 && w.stats.breaks === 1; } },
-  { level: 12, name: 'alt: yellow pushes blue to the panel, transfer, go back for the blues, right', expect: true,
-    script: [R(5), W(0.2), X, until(-1, pieces(2), 'c,d', 8), R(5), W(0.5)],
-    check: function (w) { return w.stats.pushes > 0 && w.stats.breaks === 1; } },
-  { level: 12, name: 'yellow alone (1x1): pushes blue to the panel, climbs it, only bounces', expect: false,
-    script: [R(6), L(0.15), J(1), R(1), W(0.3), R(2), W(0.8)],
-    check: function (w) { return w.stats.breaks === 0 && w.stats.bounces >= 1 && !broken(w, '1'); } },
-  { level: 12, name: 'blue with only one trench block (1x2 tall) only bounces', expect: false,
-    script: [until(1, canTransferTo('b'), 'adjacent to b', 3), X, until(1, pieces(1), 'c', 3), W(0.3), J(1), R(0.5), W(0.6), R(4)],
-    check: function (w) { return w.stats.breaks === 0 && w.stats.bounces >= 1 && w.body.pieces.length === 1; } },
+  // ---- 第12面 つくる（難易度改修：資源ぴったり。型＝7の形・4マス） ----
+  { level: 12, name: 'solution: tap blue, out of the well, merge e, walk over 3 trench blues (5), detach one as a step, 4 cells jump up and break', expect: true,
+    script: sol12pre.concat([D, W(0.4), J(1), R(0.6), W(0.5), R(4)]), check: function (w) { return w.stats.breaks === 1 && w.bodyRel().length === 4; } },
+  { level: 12, name: 'greedy: keep all 5: cannot get up onto the step', expect: false,
+    script: sol12pre.concat([J(1), R(1), W(1), J(1), R(1), W(1)]) },
+  { level: 12, name: 'shed two (3 cells): no 7 shape, panel stays', expect: false,
+    script: sol12pre.concat([D, W(0.4), D, W(0.4), J(1), R(0.6), W(0.5), R(4), J(1), R(2)]), check: function (w) { return w.stats.breaks === 0; } },
+  { level: 12, name: 'yellow stays in the well', expect: false, script: [R(1), J(1), W(1), J(1), R(3)] },
 
-  // ---- 第13面 ふたつ（型＝横2 と 縦3。それぞれのパネルは自分の型でしか壊れない） ----
-  { level: 13, name: 'solution: yellow 1x2 breaks panel 1, push blue to panel 2, tap, collect 2 blue, 3 tall breaks panel 2', expect: true,
-    script: [R(4), until(1, canTransferTo('b'), 'adjacent to b', 6), W(0.2), X, until(-1, pieces(2), 'd,c', 8), R(5), W(0.5)],
-    check: function (w) { return w.stats.breaks === 2 && broken(w, '1') && broken(w, '2') && w.body.color === 'blue'; } },
-  { level: 13, name: 'yellow 1x2 breaks only panel 1; panel 2 bounces it', expect: false,
-    script: [R(10), L(0.15), J(1), R(1), W(0.3), R(2), W(0.8)],
-    check: function (w) { return w.stats.breaks === 1 && broken(w, '1') && !broken(w, '2') && w.stats.bounces >= 1; } },
-  { level: 13, name: 'yellow 1x1 (a detached) only bounces at panel 1', expect: false,
-    script: [until(1, pieces(1), 'get a', 3), D, W(0.2), J(1), R(0.4), W(0.6), R(3)],
-    check: function (w) { return w.stats.breaks === 0 && !broken(w, '1') && w.stats.bounces >= 1; } },
+  // ---- 第13面 ふたつ（難易度改修：形の複雑化＋順序の依存。型＝┘ と ┌） ----
+  { level: 13, name: 'solution: yellow ┘ breaks panel 1, tap blue, jump the trenches, merge e first, back over the trenches -> ┌ breaks panel 2', expect: true,
+    script: sol13pre.concat([X, W(0.2), J(1), R(0.35), W(0.6), until(1, pieces(1), 'e', 3), R(0.3), W(0.2), L(4), R(6)]),
+    check: function (w) { return broken(w, '1') && broken(w, '2'); } },
+  { level: 13, name: 'greedy: blue walks over the trenches first: wrong shape, panel 2 stays', expect: false,
+    script: sol13pre.concat([X, W(0.2), R(6), L(1), R(3)]), check: function (w) { return broken(w, '1') && !broken(w, '2'); } },
+  { level: 13, name: 'yellow 1x1 (a left behind) only bounces at panel 1', expect: false,
+    script: [until(1, pieces(1), 'a'), W(0.2), D, W(0.3), J(1), R(0.6), W(0.6), R(4)], check: function (w) { return !broken(w, '1'); } },
 
-  // ---- 第14面 シーソー（重さ＝マス数。重い側が下がる。右の座席は地面についている） ----
-  { level: 14, name: 'solution: push blue (2) onto the left seat, hop to the fulcrum, hop onto the raised right seat, chimney', expect: true,
-    script: [R(3), W(2.2), J(1), until(1, at(9.6, 10.4, 10), 'on fulcrum', 2), W(0.1), J(1), until(1, at(10.5, 16, 8), 'on raised seat', 2),
-      until(1, function (w) { return w.body.x >= 15.99; }, 'chimney', 3), J(1), R(1.5)],
-    check: function (w) { return w.seesaw.d > 1.99 && w.seesaw.wl === 2; } },
-  { level: 14, name: 'simple taps: right, jump, right, jump, right, jump', expect: true,
-    script: [R(3), W(2.2), J(1), R(0.6), W(0.3), J(1), R(2), J(1), R(1.5)] },
+  // ---- 第14面 シーソー（難易度改修：ちょうど判定。ゴールは2マス） ----
+  { level: 14, name: 'solution: blue weight on the left seat, ride the raised right seat, chimney, 3 in the room -> detach one -> 2 enter the goal', expect: true,
+    script: sol14base.concat([D, W(0.4), J(1), R(1.2), W(0.6)]), check: function (w) { return w.bodyRel().length === 2 && w.seesaw.wl === 2; } },
+  { level: 14, name: '3 cells do not fit the goal of 2', expect: false, script: sol14base.concat([R(2), J(1), R(1), W(1)]),
+    check: function (w) { return w.bodyRel().length === 3; } },
   { level: 14, name: 'hero alone on the right seat: it stays on the ground (right is heavier), chimney too high', expect: false,
     script: [J(1), R(0.4), W(0.5), R(4), W(2), J(0), W(0.3), R(1), J(1), R(1)],
     check: function (w) { return Math.abs(w.seesaw.d) < 1e-6; } },
@@ -215,43 +186,49 @@ var cases = [
       function (w) { w._mid = w.seesaw.d; return W(2.5); }],
     check: function (w) { return w._mid > 0.1 && w._mid < 1.9 && w.seesaw.d > 1.999 && w.seesaw.wl >= 2; } },
 
-  // ---- 第15面 おもり（重さスイッチ：重さ2で扉が開く） ----
-  { level: 15, name: 'solution: stand on the plate, detach 2 (weights stay), hero walks through the open door', expect: true,
-    script: [until(1, function (w) { return w.body.x >= 8.3; }, 'on plate', 3), W(0.5), D, W(0.2), D, W(0.2), R(4)],
-    check: function (w) { return w.sw.active && w.sw.weight === 2 && w.stats.gates === 1; } },
-  { level: 15, name: 'whole body opens the door, but it closes when the body steps off', expect: false,
-    script: [until(1, function (w) { return w.body.x >= 8.3; }, 'on plate', 3), W(0.8), R(4)],
+  // ---- 第15面 おもり（難易度改修：順序の依存＋資源ぴったり。板は重さ2、ゴールは2マス） ----
+  { level: 15, name: 'solution: b first, aa last, detach once on the plate (aa stays), 2 cells pass the door', expect: true,
+    script: sol15, check: function (w) { return w.sw.active && w.sw.weight === 2 && w.bodyRel().length === 2; } },
+  { level: 15, name: 'wrong order (aa first): detaching drops b (the last one), not aa; 3 cells do not fit the goal of 2', expect: false,
+    script: wrong15.concat([R(6)]), check: function (w) { return w.bodyRel().length !== 2; } },
+  { level: 15, name: 'wrong order, detach twice: door opens but the hero alone (1) does not fit the goal', expect: false,
+    script: wrong15.concat([D, W(0.3), R(6)]) },
+  { level: 15, name: 'recover: detach twice, pick b up again from the plate (aa stays), 2 cells pass', expect: true,
+    script: wrong15.concat([D, W(1), J(1), R(0.3), W(0.8), L(0.8), W(0.3), R(6)]) },
+  { level: 15, name: 'whole body (4) opens the door, but it closes when the body steps off', expect: false,
+    script: [until(1, pieces(1), 'b', 3), W(0.2), until(-1, pieces(2), 'aa', 4), W(0.2), until(1, bx(10), 'on the plate', 4), W(0.8), R(4)],
     check: function (w) { return w.stats.gates === 1 && w.gates[0].solid && !w.sw.active; } },
-  { level: 15, name: 'leaving only 1 is not enough (plate half down, door stays shut)', expect: false,
-    script: [until(1, function (w) { return w.body.x >= 8.3; }, 'on plate', 3), W(0.5), D, W(0.2), R(4)],
-    check: function (w) { return w.sw.weight === 1 && w.gates[0].solid && Math.abs(w.sw.plate.off - w.sw.depth / 2) < 1e-6; } },
-  { level: 15, name: 'hero alone on the plate (1 of 2): sinks halfway, door shut', expect: false,
-    script: [W(0.1), D, W(0.1), D, W(0.1), R(1.0), W(1.0), function (w) { w._half = w.sw.plate.off; return R(4); }],
-    check: function (w) { return w.stats.gates === 0 && Math.abs(w._half - w.sw.depth / 2) < 1e-6; } },
 
-  // ---- 第16面 かぜ（重さ3より軽いと流される） ----
-  { level: 16, name: 'solution: walk right; the wind blows b to us; with 3 we walk through', expect: true,
-    script: [R(1), W(0.2), R(12)], check: function (w) { return w.bodyRel().length === 3; } },
-  { level: 16, name: 'without b (weight 2) the wind pushes us back', expect: false, mapEdit: { b: '.' },
-    script: [R(14)], check: function (w) { return w.body.x < 7.5; } },
+  // ---- 第16面 かぜ（難易度改修：貪欲の罠。追い風は軽いときだけ） ----
+  { level: 16, name: 'solution: hop over the trench yellows, jump from the cliff edge, the tailwind carries us, merge 2, walk the headwind', expect: true,
+    script: sol16, check: function (w) { return w.bodyRel().length === 3; } },
+  { level: 16, name: 'greedy: walk over the trench yellows (weight 3): the tailwind does not carry us', expect: false,
+    script: [R(1), until(1, bx(8.2), 'cliff edge', 3), J(1), R(2), W(1), R(5)], check: function (w) { return w.stats.respawns >= 1; } },
+  { level: 16, name: 'recover: greedy, then detach both and jump light', expect: true,
+    script: [R(1), W(0.3), D, W(0.3), D, W(0.5), until(1, bx(8.2), 'cliff edge', 4), J(1), R(2), W(0.5), R(5)] },
+  { level: 16, name: 'across, but only one yellow over there (weight 2): the headwind pushes us back', expect: false, mapEdit: { c: '.' },
+    script: sol16.concat([R(4)]), check: function (w) { return w.body.x < 21; } },
+  { level: 16, name: 'no yellows over there (weight 1): the headwind pushes us back', expect: false, mapEdit: { b: '.', c: '.' },
+    script: sol16.concat([R(4)]), check: function (w) { return w.body.x < 21; } },
 
-  // ---- 第17面 のこす（重さスイッチ3＋乗り移り＋型） ----
-  { level: 17, name: 'solution: yellow 3 stops on the plate (blue blocks), tap blue, blue hops the bump, door, panel', expect: true,
-    script: [R(2), W(1.0), X, W(0.2), J(1), R(0.5), W(0.4), R(6)],
-    check: function (w) { return w.body.color === 'blue' && w.sw.weight === 3 && w.stats.breaks === 1; } },
+  // ---- 第17面 のこす（難易度改修：順序の依存＋ちょうど判定。ゴールは3マス） ----
+  { level: 17, name: 'solution: yellow 3 on the plate, tap blue, hop the bump, door, jump over d, break the panel as 1x2, back for d, 3 to the goal', expect: true,
+    script: sol17pre.concat([until(1, bx(12.9), 'past the door', 3), W(0.1), J(1), R(0.3), W(0.6), R(1), W(0.3), until(-1, pieces(1), 'd', 3), W(0.2), R(6)]),
+    check: function (w) { return w.body.color === 'blue' && w.sw.weight === 3 && w.stats.breaks === 1 && w.bodyRel().length === 3; } },
+  { level: 17, name: 'greedy: blue walks into d first (wrong shape): the panel bounces it', expect: false,
+    script: sol17pre.concat([R(6), J(1), R(1), W(1)]), check: function (w) { return w.stats.breaks === 0; } },
+  { level: 17, name: 'panel broken but d left behind: 2 cells do not fit the goal of 3', expect: false,
+    script: sol17pre.concat([until(1, bx(12.9), 'past the door', 3), W(0.1), J(1), R(0.3), W(0.6), R(6)]), check: function (w) { return w.stats.breaks === 1; } },
   { level: 17, name: 'yellow 3 jumps over blue: nothing on the plate, door stays shut', expect: false,
     script: [R(2), W(0.3), J(1), R(0.6), W(0.5), R(4)], check: function (w) { return w.body.x > 9 && w.gates[0].solid && !w.sw.active && w.sw.weight === 0; } },
 
-  // ---- 第18面 ぜんぶ（風・重さスイッチ・シーソー） ----
-  { level: 18, name: 'solution A (lift): wind blows us to yellow 2, leave it on the plate, wait on the right seat, blue drops on the left, ride up', expect: true,
-    script: [L(2.5), until(1, function (w) { return w.body.x >= 7.2; }, 'to plate', 3), W(0.3), D, W(0.3),
-      until(1, function (w) { return w.body.x >= 15.9; }, 'left seat end', 4), J(1), R(0.6), until(1, function (w) { return w.body.x >= 21.99; }, 'chimney', 3),
-      until(0, function (w) { return w.seesaw.d > 1.99; }, 'lifted', 10), J(0), W(0.3), L(2)],
-    check: function (w) { return w.seesaw.wl === 2 && w.sw.active; } },
-  { level: 18, name: 'solution B (late): wait for blue to drop first, then hop onto the raised right seat', expect: true,
-    script: [L(2.5), until(1, function (w) { return w.body.x >= 7.2; }, 'to plate', 3), W(0.3), D, W(0.3), R(0.4),
-      until(0, function (w) { return w.seesaw.d > 1.99; }, 'blue dropped', 12), R(0.9), J(1), R(0.3), until(1, at(16.6, 17.4, 9), 'on fulcrum', 3),
-      W(0.1), J(1), until(1, at(17.5, 22, 7), 'on raised seat', 2), until(1, function (w) { return w.body.x >= 21.99; }, 'chimney', 3), J(0), W(0.3), L(2)] },
+  // ---- 第18面 ぜんぶ（難易度改修：複合ゴール（3マス×└）＋貪欲の罠） ----
+  { level: 18, name: 'solution: yellow 2 on the plate, jump over c, wait on the right seat, ride up, merge d sideways -> └ of 3 enters the goal', expect: true,
+    script: sol18pre.concat([R(0.15), J(1), R(0.6)], to18seat, [until(0, function (w) { return w.seesaw.d > 1.99; }, 'lifted', 10), J(0), W(0.3), L(2)]),
+    check: function (w) { return w.seesaw.wl === 2 && w.sw.active && w.bodyRel().length === 3; } },
+  { level: 18, name: 'greedy: merge c (weight 2) on the right seat: balances blue 2, never lifted', expect: false,
+    script: sol18pre.concat([until(1, bx(15.9), 'left seat end', 4), J(1), R(0.6), R(3), W(10)]),
+    check: function (w) { return w.bodyRel().length === 2 && Math.abs(w.seesaw.d) < 0.5 && w.body.y > 8.5; } },
   { level: 18, name: 'hero alone cannot cross the wind to the plate', expect: false,
     script: [L(3), D, L(3)], mapEdit: { a: '.' }, check: function (w) { return !w.sw.active && w.gates[0].solid; } },
 
@@ -375,7 +352,8 @@ cases.forEach(function (c) {
   if (!ok || process.env.VERBOSE) console.log('      ' + sim.snapshot(res.world).split('\n').join('\n      '));
 });
 // ===== 拡張の新面：でたらめ操作で近道がないか（乗り移りなし／回数制限） =====
-// 乗り移りを使わなければ、どの新面もクリアできない。第9面は乗り移り1回（戻らない）でもクリアできない。
+// 乗り移りを使わなければ、どの新面もクリアできない。
+// （難易度改修で第9面は「乗り移り1回で戻らない」解き方になったので、旧来の「乗り移り1回ではクリアできない」は外した）
 (function () {
   var Engine = require('../js/engine.js');
   function rng(seed) { var s = seed >>> 0; return function () { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; }
@@ -395,7 +373,7 @@ cases.forEach(function (c) {
     }
     return clears;
   }
-  [[7, 0], [8, 0], [9, 0], [9, 1], [10, 0], [12, 0], [13, 0]].forEach(function (q) {
+  [[7, 0], [8, 0], [9, 0], [10, 0], [12, 0], [13, 0], [17, 0]].forEach(function (q) {
     var n = search(q[0], q[1], 200);
     var ok = n === 0;
     if (!ok) failures++;
@@ -465,14 +443,17 @@ cases.forEach(function (c) {
   var checks = [
     [14, 'b', 'no blue weight: the right seat never rises', null],
     [14, '', 'every clear had the blue weight (2) on the left seat', function (w) { return w.seesaw.wl >= 2 && w.seesaw.d > 1.9; }],
-    [15, 'a', 'only 2 yellow in all: cannot leave 2 and still pass', null],
+    [15, 'a', 'without aa only 2 cells in all: cannot leave 2 on the plate and still be 2', null],
     [15, '', 'every clear had weight 2 on the plate', function (w) { return w.sw.weight >= 2 && w.sw.active; }],
-    [16, 'b', 'weight 2 never crosses the wind', null],
+    // （みぞの黄色を背負ったまま空中ではずして跳ぶ「外し技」で、1つ持って谷を越える別解がある。なので、みぞの黄色も抜く）
+    [16, 'abe', 'weight 2 over the valley never walks through the headwind', null],
+    [16, 'ae', 'no trench yellows: every clear had weight 3 at the goal', function (w) { return w.bodyRel().length === 3; }],
     [17, 'c', 'no blue: nobody is left to walk through', null],
     [17, '', 'every clear had weight 3 on the plate', function (w) { return w.sw.weight >= 3 && w.sw.active; }],
     [18, 'a', 'no yellow 2: the hero never crosses the wind to the plate', null],
-    [18, 'b', 'no blue weight: the seesaw never lifts the hero', null],
-    [18, '', 'every clear had the blue weight on the left seat and the plate pressed', function (w) { return w.seesaw.wl >= 2 && w.sw.active; }]
+    // （扉の前の黄色1つを左の座席に置いて重りにする別解がある。なので、それも抜く）
+    [18, 'bc', 'no blue weight and no spare yellow: the seesaw never lifts the hero', null],
+    [18, '', 'every clear had weight on the left seat and the plate pressed', function (w) { return w.seesaw.wl >= 1 && w.sw.active; }]
   ];
   checks.forEach(function (q) {
     var res = search(q[0], q[1], 150, q[3]);
@@ -485,7 +466,7 @@ cases.forEach(function (c) {
 // 第4拡張：着地のイベントは、落ちてきた速さ（床で0になる前）と重さ（マス数）を伝える（重いほど低い音・大きな揺れ）
 (function () {
   var Engine = require('../js/engine.js');
-  [[0, 3], [14, 3], [15, 1]].forEach(function (q) {
+  [[0, 3], [14, 1], [15, 1]].forEach(function (q) {
     var w = new Engine.World(LEVELS[q[0]]), lands = [];
     for (var i = 0; i < 600; i++) {
       w.step(1 / 120, { dir: 0, held: false, jump: i === 240 });
@@ -593,6 +574,23 @@ cases.forEach(function (c) {
   });
   console.log('INFO  brain-dead ping-pong (turn back at dead ends; for reference only) cleared: ' + (pingpongClears.join(', ') || 'none'));
 
+  // (c2) 難易度改修：第6〜18面にも同じ脳死テスト（右だけ／左だけ × 跳び方3通り × 60秒）
+  var pingpongOld = [];
+  LEVELS.filter(function (d) { return d.id >= 6 && d.id <= 18; }).forEach(function (def) {
+    var stuck = [];
+    [1, -1].forEach(function (d) {
+      ['stuck', 'often', 'never'].forEach(function (mode) {
+        if (brainDead(def, d, mode).state === 'clear') stuck.push((d > 0 ? 'right' : 'left') + '/' + mode);
+      });
+      if (brainDead(def, d, 'pingpong').state === 'clear') pingpongOld.push('L' + def.id + (d > 0 ? ' right' : ' left'));
+    });
+    var ok = stuck.length === 0;
+    if (!ok) failures++;
+    console.log((ok ? 'PASS' : 'FAIL') + '  L' + def.id + '  brain-dead test (difficulty retrofit): walking one way for 60s never clears  (6 modes' +
+      (ok ? '' : ', cleared by ' + stuck.join(' ')) + ')');
+  });
+  console.log('INFO  brain-dead ping-pong on L6-18 (for reference only) cleared: ' + (pingpongOld.join(', ') || 'none'));
+
   // (d) クリアしたときの体は条件どおり
   function exitCheck(def) {
     var X = def.exit, key = null;
@@ -607,6 +605,11 @@ cases.forEach(function (c) {
     };
   }
   var atClear = [
+    // 難易度改修：第14・15・17・18面のゴールの条件（大きさ・形）も同じく確かめる
+    [14, 'every clear was exactly 2 cells', null],
+    [15, 'every clear was exactly 2 cells', null],
+    [17, 'every clear was exactly 3 cells', null],
+    [18, 'every clear was exactly 3 cells in the └ shape', null],
     [27, 'every clear was exactly 3 cells', null],
     [28, 'every clear crossed the tailwind valley at weight 2 or less', function (w) { return w.bodyRel().length <= 2; }],
     [32, 'every clear was exactly red 3', null],
@@ -619,6 +622,19 @@ cases.forEach(function (c) {
     var ok = res.bad === 0;
     if (!ok) failures++;
     console.log((ok ? 'PASS' : 'FAIL') + '  L' + def.id + '  random play: ' + q[1] + '  (120 runs x 40s, clears=' + res.clears + ', bad=' + res.bad + ')');
+  });
+})();
+
+// ===== 難易度改修：第1〜5面と第19〜34面のデータは変えていない（改修前の面データの指紋と同じ） =====
+(function () {
+  var crypto = require('crypto');
+  function h(a) { return crypto.createHash('sha256').update(JSON.stringify(a)).digest('hex'); }
+  [[0, 5, '296a7dca96da34f3ab16db2bfd83f90aae25c8256e43828b63315ba7556772af', 'L1-5'],
+   [18, 34, 'eba2ce2bc59f7c58723abc5a5df77e6bf330d11b92e09cf60b977f7b93472bee', 'L19-34']].forEach(function (q) {
+    var got = h(LEVELS.slice(q[0], q[1]));
+    var ok = got === q[2] && LEVELS.length === 34;
+    if (!ok) failures++;
+    console.log((ok ? 'PASS' : 'FAIL') + '  ' + q[3] + '  level data unchanged by the difficulty retrofit  (sha256 ' + got.slice(0, 12) + '…)');
   });
 })();
 
