@@ -558,6 +558,11 @@
       }
       for (k = n; k >= 0; k--) ctx.lineTo(Rx[k], Ys[k]);
       ctx.closePath(); ctx.fill();
+      // 同じ形に光を少し足す（暗い背景で黄色がくすんで見えないように。黄色は多めに）
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = 'rgba(' + pal.rgb + ',' + (K.color === 'yellow' ? 0.22 : 0.1) + ')';
+      ctx.fill();
+      ctx.globalCompositeOperation = 'source-over';
       // すり抜けている所は明るく（幕ごしに光る）
       if (dist.length) {
         ctx.globalCompositeOperation = 'lighter';
