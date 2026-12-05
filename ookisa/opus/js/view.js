@@ -72,10 +72,12 @@ export function drawItem(g, id, o) {
     g.beginPath(); g.rect(ox + sp.box.x0 + u0 * sp.bw, oy + sp.box.y0 + v0 * sp.bh, (u1 - u0) * sp.bw, (v1 - v0) * sp.bh); g.clip();
   }
   if (o.holes) {
-    // 外わく基準の丸い穴（かじったあと）: [[u,v,r(幅に対する割合)],...]
-    g.beginPath(); g.rect(-1e5, -1e5, 2e5, 2e5);
-    for (const [u, v, r] of o.holes) { const cx = ox + sp.box.x0 + u * sp.bw, cy = oy + sp.box.y0 + v * sp.bh, R = r * sp.bw; g.moveTo(cx + R, cy); g.arc(cx, cy, R, 0, Math.PI * 2); }
-    g.clip('evenodd');
+    // 外わく基準の丸い穴（かじったあと）: [[u,v,r(幅に対する割合)],...]（重なっても穴のまま）
+    for (const [u, v, r] of o.holes) {
+      const cx = ox + sp.box.x0 + u * sp.bw, cy = oy + sp.box.y0 + v * sp.bh, R = r * sp.bw;
+      g.beginPath(); g.rect(-1e5, -1e5, 2e5, 2e5); g.moveTo(cx + R, cy); g.arc(cx, cy, R, 0, Math.PI * 2);
+      g.clip('evenodd');
+    }
   }
   g.drawImage(img, 0, 0, img.width, img.height, ox, oy, sp.W, sp.H);
   if (o.blink > 0.05 && sp.meta.eye && !o.sil) {

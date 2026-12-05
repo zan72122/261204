@@ -6,6 +6,8 @@ import { Snd } from './audio.js';
 import { P, hop, wob, arc } from './util.js';
 import { SPR } from './assets.js';
 import { DOG, ELEPHANT, GIRL } from './scenes_a.js';
+import { GIRAFFE, ANT, TEDDY, MAN_FLY } from './scenes_b.js';
+import { DINO, CAT_HIGH, WHALE, MAN_CAR } from './scenes_c.js';
 
 // ====================================================================================
 // 1. ねこ × おふろ（コップ／バケツ／プール）
@@ -128,33 +130,9 @@ const CAT = {
   ],
 };
 
-// ====================================================================================
-// 仮の演出（まだ作っていない場面用）
-// ====================================================================================
-function tmp(role) {
-  return {
-    dur: 3, win: role === 'right' ? 2 : undefined,
-    place: S => ({ x: S.H * 1.1 + S.itemW / 2, y: 0 }),
-    draw(g, t, S) {
-      S.item(g, { x: S.H * 1.1 + S.itemW / 2, y: 0 });
-      S.who(g, { x: 0, y: hop(P(t, 1, 1.5), S.H * 0.15) });
-    },
-    ev: [[1.2, S => { if (role === 'right') FX.hearts(S.headX(), S.headY(), S.H * 0.4, 5); else FX.mark('?', S.headX(), S.headY() + S.H * 0.2, S.H * 0.2, 1.5); }]],
-  };
-}
-function tmpScene(id, who, wish, bg, items, view) {
-  return { id, who, wish, bg, view, cands: items.map(([item, s, role]) => ({ item, s, role, play: tmp(role) })) };
-}
-
 export const SCENES = [
   CAT,
   DOG, ELEPHANT, GIRL,
-  tmpScene('giraffe-ride', 'giraffe', 'ride', 'road', [['car', 1, 'small'], ['bus', 1, 'right'], ['shinkansen', 1, 'big']], [-4, 10, 9]),
-  tmpScene('ant-carry', 'ant', 'carry', 'soil', [['apple', 0.02, 'small'], ['apple', 0.07, 'right'], ['apple', 1, 'big']], [-0.012, 0.04, 0.025]),
-  tmpScene('teddy-futon', 'teddy', 'sleep', 'bedroom', [['futon', 0.12, 'small'], ['futon', 0.45, 'right'], ['futon', 1.15, 'big']], [-0.5, 1.3, 1.0]),
-  tmpScene('man-fly', 'man', 'fly', 'meadow', [['balloon', 1, 'small'], ['balloon', 14, 'right'], ['rocket', 1, 'big']], [-1.2, 3.5, 3.6]),
-  tmpScene('dino-pudding', 'dino', 'eat', 'prehistoric', [['pudding', 1, 'small'], ['pudding', 30, 'right'], ['pudding', 250, 'big']], [-8, 14, 11]),
-  tmpScene('cat-high', 'cat', 'high', 'town', [['block', 1, 'small'], ['car', 1, 'right'], ['tower', 1, 'big']], [-0.5, 1.4, 0.9]),
-  tmpScene('whale-ball', 'whale', 'spout', 'sea', [['ball', 1, 'small'], ['ball', 18, 'right'], ['ball', 160, 'big']], [-16, 22, 18]),
-  tmpScene('man-car', 'man', 'drive', 'street', [['car', 0.13, 'small'], ['car', 1, 'right'], ['car', 3.2, 'big']], [-1.2, 5, 3.6]),
+  GIRAFFE, ANT, TEDDY, MAN_FLY,
+  DINO, CAT_HIGH, WHALE, MAN_CAR,
 ];

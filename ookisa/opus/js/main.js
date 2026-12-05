@@ -74,7 +74,7 @@ const S = {
 
 function homeCam(sc) {
   const [x0, x1, yT] = sc.view;
-  const c = frame(x0, x1, -yT * 0.06, yT, { ground: true });
+  const c = frame(x0, x1, sc.y0 ?? -yT * 0.06, yT, { ground: true });
   c.hz = sc.hz ?? 0.42;
   return c;
 }
@@ -177,13 +177,14 @@ function update(dt) {
     S.fade = clamp(1 - st.bt / 0.5);
     if (st.bt >= 0.55) { st.mode = st.won ? 'idle' : 'idle'; st.out = -1; st.cand = -1; S.fade = 1; }
   }
+  if (st.mode === 'idle' && sc.idleTick) sc.idleTick(S, app.T, dt);
   if (st.mode === 'idle' && st.won) UI.nb.on = Math.min(1, UI.nb.on + dt * 3);
   if (st.mode === 'happy' && st.t > (pl.win ?? pl.dur) + 0.8) UI.nb.on = Math.min(1, UI.nb.on + dt * 3);
   if (st.press >= 0) { st.pressT = (st.pressT || 0) + dt; if (st.pressT > 0.15) { st.press = -1; st.pressT = 0; } }
   // カメラ
   const c = camFor(st);
   V.set(c); V.thz = c.hz ?? S.home.hz ?? 0.42;
-  V.update(dt, st.mode === 'idle' ? 3 : 3.2);
+  V.update(dt, c.k ?? (st.mode === 'idle' ? 3 : 3.2));
   V.hz = lerp(V.hz ?? V.thz, V.thz, 1 - Math.exp(-3.2 * dt));
   FX.update(dt);
   if (app.sticker) {
@@ -202,7 +203,8 @@ function drawScene(gg, st, T) {
   } else {
     const pk = T - st.pokeT;
     const y = pk < 0.5 ? hop(pk / 0.5, S.H * 0.08) : 0;
-    S.who(gg, { x: 0, y });
+    if (sc.idleWho) sc.idleWho(gg, T, S, y);
+    else S.who(gg, { x: 0, y });
     if (sc.idleDraw) sc.idleDraw(gg, T, S);
   }
 }
