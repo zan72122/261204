@@ -168,7 +168,7 @@ const URL = 'file://' + path.resolve(__dirname, '../index.html');
   }
   report('L1-L50: pressing the star again and again clears every level in the real game loop (no restarts)', allOk,
     totalPress + ' presses in all, slowest think ' + worst.ms + 'ms (L' + worst.lvl + ')');
-  report('every think stays well under the response limit (2500ms)', worst.ms < 1000);
+  report('every think from the start stays well under the response limit (3000ms)', worst.ms < 1000);
 
   // ---- 模範から外れた状態（でたらめ操作のあと）で押す：本物のゲームで、考えるのが上限（3秒）の中で終わり、必ず何かの一手をする ----
   const SCRAMBLE = `

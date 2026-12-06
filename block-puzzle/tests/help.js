@@ -101,6 +101,7 @@ function randomPlay(world, seed, secs) {
 
 // 用意した手の列を途中まで進めてから、わざと寄り道する（反対へ歩く・その場で跳ぶ・余計にはずす）
 function detour(world, plan, upto, kind) {
+  while (world.state === 'intro') { world.step(DT, { skip: true }); world.events.length = 0; } // 第1面のオープニングは飛ばす
   for (var i = 0; i < upto && i < plan.length && world.state === 'play'; i++) Helper.runAction(world, plan[i]);
   if (world.state !== 'play') return world;
   var d = (world.body.x > world.W / 2) ? -1 : 1;
