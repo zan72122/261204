@@ -1,328 +1,504 @@
-// 画面の部品：たな（29品）・観点ボタン・まほうの星・たなのつまみ（文字はつかわない）
-import { ITEMS } from './catalog.js';
-import { mkCanvas, ctx2, pickMip } from './assets.js';
-import { TEX } from './textures.js';
+// 画面の部品：候補のカード3枚・思い浮かべの吹き出し・図鑑ボタン・つぎへボタン・図鑑の画面
+import { V, dims } from './view.js';
+import { SPR, pickMip } from './assets.js';
+import { TAU, clamp, lerp, E } from './util.js';
+import { heart } from './fx.js';
 
-const TAU = Math.PI * 2;
-export const MODES = ['h', 'w', 'a', 'v'];
-
-export class UI {
-  constructor() {
-    this.W = 1366; this.H = 1024;
-    this.trayOpen = 0; this.trayTarget = 0;
-    this.sel = [];          // 選んだ品物 id
-    this.bump = {};         // 品物ごとのはずみ
-    this.mode = null; this.modesOn = false; this.modeFlash = 0;
-    this.star = { on: false, show: false, awake: 1, x: 0, y: 0, hint: 0, spin: 0, wake: 0, t: 0 };
-    this.handle = { show: false, hint: 0 };
-    this.t = 0;
-  }
-  layout(W, H) {
-    this.W = W; this.H = H;
-    const n = 15;
-    this.trayH = Math.min(250, Math.max(190, H * 0.24));
-    this.cellW = (W - 24) / n;
-    this.rowH = (this.trayH - 26) / 2;
-    this.star.x = W / 2; this.star.y = Math.max(58, H * 0.07);
-    this.starR = Math.min(46, H * 0.048);
-    this.btnR = Math.min(40, H * 0.042);
-    this.trayCv = null;
-  }
-  // たなの絵（品物ごと）をつくる
-  buildTray(dpr) {
-    const W = this.W, th = this.trayH;
-    const c = mkCanvas(W * dpr, th * dpr), g = ctx2(c);
-    g.scale(dpr, dpr);
-    // 背板
-    const back = g.createLinearGradient(0, 0, 0, th);
-    back.addColorStop(0, '#3a2a1e'); back.addColorStop(1, '#22170f');
-    g.fillStyle = back; this.round(g, 6, 8, W - 12, th - 8, 18); g.fill();
-    g.save(); this.round(g, 6, 8, W - 12, th - 8, 18); g.clip();
-    g.globalAlpha = 0.25; g.globalCompositeOperation = 'overlay';
-    g.fillStyle = g.createPattern(TEX.wood, 'repeat'); g.fillRect(0, 0, W, th);
-    g.restore();
-    g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
-    this.cells = [];
-    const list = ITEMS.map(it => it.id).concat(['dice']);
-    for (let i = 0; i < list.length; i++) {
-      const row = i < 15 ? 0 : 1, col = i % 15;
-      const x0 = 12 + col * this.cellW, y0 = 14 + row * this.rowH;
-      const shelfY = y0 + this.rowH - 10;
-      this.cells.push({ id: list[i], x: x0, y: y0, w: this.cellW, h: this.rowH, shelfY });
-    }
-    // 棚板
-    for (let row = 0; row < 2; row++) {
-      const y = 14 + (row + 1) * this.rowH - 10;
-      const gr = g.createLinearGradient(0, y - 2, 0, y + 12);
-      gr.addColorStop(0, '#b98a5e'); gr.addColorStop(0.2, '#8a5e3a'); gr.addColorStop(1, '#4a311f');
-      g.fillStyle = gr; g.fillRect(12, y, W - 24, 12);
-      g.globalAlpha = 0.35; g.globalCompositeOperation = 'multiply';
-      g.fillStyle = g.createPattern(TEX.wood, 'repeat'); g.fillRect(12, y, W - 24, 12);
-      g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
-      const sh = g.createLinearGradient(0, y + 12, 0, y + 22);
-      sh.addColorStop(0, 'rgba(0,0,0,0.45)'); sh.addColorStop(1, 'rgba(0,0,0,0)');
-      g.fillStyle = sh; g.fillRect(12, y + 12, W - 24, 10);
-    }
-    this.trayCv = c; this.trayDpr = dpr;
-  }
-  thumbRect(cell, it) {
-    const sp = it.spr, b = sp.box;
-    const bw = b.x1 - b.x0, bh = b.y1 - b.y0;
-    const maxW = cell.w * 0.86, maxH = cell.h * 0.78;
-    const s = Math.min(maxW / bw, maxH / bh);
-    return { s, x: cell.x + cell.w / 2 - (b.x0 + bw / 2) * s, y: cell.shelfY - b.y1 * s, w: sp.w * s, h: sp.h * s };
-  }
-  drawTray(g, dpr) {
-    if (this.trayOpen <= 0.001) return;
-    if (!this.trayCv || this.trayDpr !== dpr) this.buildTray(dpr);
-    const th = this.trayH;
-    const y = this.H - th * this.trayOpen;
-    g.save();
-    g.translate(0, y);
-    g.shadowColor = 'rgba(0,0,0,0.5)'; g.shadowBlur = 24;
-    g.drawImage(this.trayCv, 0, 0, this.W, th);
-    g.shadowBlur = 0;
-    for (const c of this.cells) {
-      const bump = this.bump[c.id] || 0;
-      const selIdx = this.sel.indexOf(c.id);
-      if (c.id === 'dice') { this.drawDice(g, c, bump); continue; }
-      const it = ITEMS.find(i => i.id === c.id);
-      const r = this.thumbRect(c, it);
-      const lift = bump * 14 + (selIdx >= 0 ? 6 : 0);
-      if (selIdx >= 0) {
-        const gr = g.createRadialGradient(c.x + c.w / 2, c.shelfY - c.h * 0.35, 4, c.x + c.w / 2, c.shelfY - c.h * 0.35, c.w * 0.7);
-        gr.addColorStop(0, 'rgba(255,230,140,0.75)'); gr.addColorStop(1, 'rgba(255,200,80,0)');
-        g.fillStyle = gr; g.fillRect(c.x - 10, c.y - 10, c.w + 20, c.h + 10);
-      }
-      // 接地影
-      g.fillStyle = 'rgba(0,0,0,0.35)';
-      g.beginPath(); g.ellipse(c.x + c.w / 2, c.shelfY + 1, Math.min(c.w * 0.4, (it.spr.box.x1 - it.spr.box.x0) * r.s * 0.5), 3, 0, 0, TAU); g.fill();
-      const lv = pickMip(it.spr.base, r.w * dpr);
-      const sq = 1 + Math.sin(bump * Math.PI) * 0.12;
-      g.save();
-      g.translate(c.x + c.w / 2, c.shelfY - lift);
-      g.scale(1 / Math.sqrt(sq), sq);
-      g.drawImage(lv, r.x - (c.x + c.w / 2), r.y - c.shelfY, r.w, r.h);
-      g.restore();
-    }
-    g.restore();
-  }
-  drawDice(g, c, bump) {
-    // おまかせ（さいころ）
-    const cx = c.x + c.w / 2, cy = c.shelfY - c.h * 0.36 - bump * 14, s = Math.min(c.w, c.h) * 0.3;
-    g.save(); g.translate(cx, cy); g.rotate(-0.2 + Math.sin(this.t * 1.5) * 0.08 + bump * 3);
-    const gr = g.createLinearGradient(-s, -s, s, s);
-    gr.addColorStop(0, '#ffffff'); gr.addColorStop(1, '#d8dde8');
-    g.shadowColor = 'rgba(0,0,0,0.4)'; g.shadowBlur = 8; g.shadowOffsetY = 4;
-    g.fillStyle = gr; this.round(g, -s, -s, s * 2, s * 2, s * 0.3); g.fill();
-    g.shadowBlur = 0; g.shadowOffsetY = 0;
-    g.fillStyle = '#e0364c';
-    for (const [x, y] of [[-0.5, -0.5], [0.5, 0.5], [0, 0], [0.5, -0.5], [-0.5, 0.5]]) { g.beginPath(); g.arc(x * s, y * s, s * 0.17, 0, TAU); g.fill(); }
-    g.restore();
-  }
-  hitTray(x, y) {
-    if (this.trayOpen < 0.6 || !this.cells) return null;
-    const ty = this.H - this.trayH * this.trayOpen;
-    if (y < ty) return null;
-    let best = null, bd = 1e9;
-    for (const c of this.cells) {
-      const cx = c.x + c.w / 2, cy = ty + c.y + c.h / 2;
-      const d = Math.hypot((x - cx) / c.w, (y - cy) / c.h);
-      if (d < bd) { bd = d; best = c; }
-    }
-    return bd < 0.9 ? best.id : null;
-  }
-
-  // ---- 観点ボタン ----
-  modeBtns() {
-    const r = this.btnR, x = this.W - r - 18;
-    const y0 = this.H * 0.5 - r * 3.4;
-    return MODES.map((m, i) => ({ m, x, y: y0 + i * r * 2.3, r }));
-  }
-  drawModes(g, S) {
-    if (!this.modesOn) return;
-    for (const b of this.modeBtns()) {
-      const on = b.m === this.mode;
-      g.save(); g.translate(b.x, b.y);
-      const pulse = on ? 1 + Math.sin(this.t * 4) * 0.03 : 1;
-      g.scale(pulse, pulse);
-      g.shadowColor = 'rgba(0,0,0,0.45)'; g.shadowBlur = 12; g.shadowOffsetY = 3;
-      const gr = g.createRadialGradient(-b.r * 0.3, -b.r * 0.4, 2, 0, 0, b.r);
-      gr.addColorStop(0, on ? 'rgba(255,236,170,0.95)' : 'rgba(80,96,120,0.75)');
-      gr.addColorStop(1, on ? 'rgba(232,160,40,0.95)' : 'rgba(30,38,52,0.8)');
-      g.fillStyle = gr; g.beginPath(); g.arc(0, 0, b.r, 0, TAU); g.fill();
-      g.shadowBlur = 0; g.shadowOffsetY = 0;
-      g.strokeStyle = on ? 'rgba(255,255,255,0.95)' : 'rgba(255,255,255,0.35)'; g.lineWidth = on ? 3 : 1.5;
-      g.beginPath(); g.arc(0, 0, b.r - 1.5, 0, TAU); g.stroke();
-      this.modeIcon(g, b.m, b.r * 0.62, on);
-      g.restore();
-    }
-  }
-  modeIcon(g, m, s, on) {
-    const col = on ? '#5a3300' : '#ffffff';
-    g.fillStyle = col; g.strokeStyle = col; g.lineWidth = Math.max(2, s * 0.12); g.lineCap = 'round'; g.lineJoin = 'round';
-    const box = (x, y, w, h) => { this.round(g, x, y, w, h, Math.min(w, h) * 0.25); g.fill(); };
-    const arrow = (x0, y0, x1, y1) => {
-      g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
-      const a = Math.atan2(y1 - y0, x1 - x0), L = s * 0.28;
-      for (const [p, aa] of [[[x1, y1], a], [[x0, y0], a + Math.PI]]) {
-        g.beginPath(); g.moveTo(p[0] + Math.cos(aa + 2.5) * L, p[1] + Math.sin(aa + 2.5) * L); g.lineTo(p[0], p[1]); g.lineTo(p[0] + Math.cos(aa - 2.5) * L, p[1] + Math.sin(aa - 2.5) * L); g.stroke();
-      }
-    };
-    if (m === 'h') {
-      for (let i = 0; i < 3; i++) box(-s * 0.62, s * 0.62 - (i + 1) * s * 0.42, s * 0.5, s * 0.36);
-      arrow(s * 0.45, s * 0.7, s * 0.45, -s * 0.75);
-    } else if (m === 'w') {
-      for (let i = 0; i < 3; i++) box(-s * 0.75 + i * s * 0.52, s * 0.05, s * 0.44, s * 0.44);
-      arrow(-s * 0.8, -s * 0.4, s * 0.8, -s * 0.4);
-    } else if (m === 'a') {
-      // ななめから見た床のます目
-      const P = (u, v) => [-s * 0.85 + u * s * 1.2 + v * s * 0.5, s * 0.55 - v * s * 1.0];
-      g.lineWidth = Math.max(1.5, s * 0.08);
-      for (let i = 0; i <= 3; i++) {
-        let a = P(i / 3, 0), b = P(i / 3, 1); g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
-        a = P(0, i / 3); b = P(1, i / 3); g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
-      }
-      const q = [P(0, 0), P(1 / 3, 0), P(1 / 3 + 0, 1 / 3), P(0, 1 / 3)];
-      g.beginPath(); q.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.closePath(); g.fill();
-    } else {
-      // 立方体
-      const a = s * 0.62, o = s * 0.32;
-      g.lineWidth = Math.max(1.5, s * 0.09);
-      g.beginPath();
-      g.rect(-a * 0.8 - o * 0.3, -a * 0.35 + o * 0.3, a * 1.25, a * 1.25);
-      g.moveTo(-a * 0.8 - o * 0.3, -a * 0.35 + o * 0.3); g.lineTo(-a * 0.8 + o * 0.7, -a * 0.35 - o * 0.7);
-      g.lineTo(-a * 0.8 + o * 0.7 + a * 1.25, -a * 0.35 - o * 0.7); g.lineTo(-a * 0.8 - o * 0.3 + a * 1.25, -a * 0.35 + o * 0.3);
-      g.moveTo(-a * 0.8 + o * 0.7 + a * 1.25, -a * 0.35 - o * 0.7); g.lineTo(-a * 0.8 + o * 0.7 + a * 1.25, -a * 0.35 - o * 0.7 + a * 1.25);
-      g.lineTo(-a * 0.8 - o * 0.3 + a * 1.25, -a * 0.35 + o * 0.3 + a * 1.25);
-      g.stroke();
-      for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) { g.beginPath(); g.arc(-a * 0.8 - o * 0.3 + a * (0.22 + i * 0.4), -a * 0.35 + o * 0.3 + a * (0.22 + j * 0.4), s * 0.08, 0, TAU); g.fill(); }
-    }
-  }
-  hitMode(x, y) {
-    if (!this.modesOn) return null;
-    for (const b of this.modeBtns()) if (Math.hypot(x - b.x, y - b.y) < b.r * 1.25) return b.m;
-    return null;
-  }
-
-  // ---- まほうの星 ----
-  drawStar(g) {
-    const st = this.star;
-    if (!st.show) return;
-    const R = this.starR * (1 + st.hint * 0.12 * Math.sin(this.t * 9));
-    const aw = st.awake;
-    const bob = Math.sin(this.t * (aw > 0.5 ? 2.2 : 0.9)) * 4;
-    g.save();
-    g.translate(st.x, st.y + bob);
-    // 光の輪
-    const halo = g.createRadialGradient(0, 0, R * 0.3, 0, 0, R * 2.6);
-    halo.addColorStop(0, `rgba(255,220,120,${0.55 * aw + 0.08})`); halo.addColorStop(1, 'rgba(255,200,80,0)');
-    g.globalCompositeOperation = 'lighter';
-    g.fillStyle = halo; g.beginPath(); g.arc(0, 0, R * 2.6, 0, TAU); g.fill();
-    if (st.hint > 0) {
-      for (let k = 0; k < 2; k++) {
-        const ph = (this.t * 0.9 + k * 0.5) % 1;
-        g.strokeStyle = `rgba(255,240,180,${(1 - ph) * 0.6 * st.hint})`; g.lineWidth = 3;
-        g.beginPath(); g.arc(0, 0, R * (1.2 + ph * 1.4), 0, TAU); g.stroke();
-      }
-    }
-    g.globalCompositeOperation = 'source-over';
-    g.rotate(st.spin + Math.sin(this.t * 1.3) * 0.08 * aw - (1 - aw) * 0.35);
-    // 星
-    const path = () => {
-      g.beginPath();
-      for (let i = 0; i < 10; i++) {
-        const a = -Math.PI / 2 + i * Math.PI / 5, r = i % 2 ? R * 0.46 : R;
-        const x = Math.cos(a) * r, y = Math.sin(a) * r;
-        if (i === 0) g.moveTo(x, y); else g.lineTo(x, y);
-      }
-      g.closePath();
-    };
-    g.shadowColor = 'rgba(0,0,0,0.35)'; g.shadowBlur = 10; g.shadowOffsetY = 4;
-    const body = g.createRadialGradient(-R * 0.25, -R * 0.3, R * 0.05, 0, 0, R);
-    const c0 = mixCol([255, 250, 214], [196, 204, 226], 1 - aw), c1 = mixCol([255, 196, 50], [118, 128, 160], 1 - aw), c2 = mixCol([214, 130, 0], [70, 78, 104], 1 - aw);
-    body.addColorStop(0, `rgb(${c0})`); body.addColorStop(0.55, `rgb(${c1})`); body.addColorStop(1, `rgb(${c2})`);
-    g.lineJoin = 'round';
-    path(); g.fillStyle = body; g.fill();
-    g.shadowBlur = 0; g.shadowOffsetY = 0;
-    g.lineWidth = 3; g.strokeStyle = `rgba(255,255,255,${0.35 + aw * 0.4})`; path(); g.stroke();
-    // つや
-    g.fillStyle = `rgba(255,255,255,${0.25 + 0.35 * aw})`;
-    g.beginPath(); g.ellipse(-R * 0.22, -R * 0.3, R * 0.18, R * 0.09, -0.6, 0, TAU); g.fill();
-    g.restore();
-    // きらきら（起きているとき）
-    if (aw > 0.3) {
-      g.save(); g.globalCompositeOperation = 'lighter';
-      for (let i = 0; i < 5; i++) {
-        const a = this.t * 0.8 + i * TAU / 5, rr = R * (1.45 + 0.25 * Math.sin(this.t * 3 + i));
-        const x = st.x + Math.cos(a) * rr, y = st.y + bob + Math.sin(a) * rr * 0.7, s = 3 + 2 * Math.sin(this.t * 5 + i * 2);
-        g.globalAlpha = aw * 0.9; g.fillStyle = '#fff6c8';
-        g.beginPath(); g.moveTo(x, y - s * 2); g.lineTo(x + s * 0.5, y); g.lineTo(x, y + s * 2); g.lineTo(x - s * 0.5, y); g.closePath(); g.fill();
-        g.beginPath(); g.moveTo(x - s * 2, y); g.lineTo(x, y + s * 0.5); g.lineTo(x + s * 2, y); g.lineTo(x, y - s * 0.5); g.closePath(); g.fill();
-      }
-      g.restore();
-    } else {
-      // ねむっているとき：小さな泡がのぼる
-      g.save();
-      for (let i = 0; i < 3; i++) {
-        const ph = (this.t * 0.35 + i / 3) % 1;
-        g.globalAlpha = (1 - ph) * 0.7 * (1 - aw);
-        g.strokeStyle = '#dfe6ff'; g.lineWidth = 2;
-        g.beginPath(); g.arc(st.x + R * 0.9 + ph * R * 0.8, st.y - R * 0.6 - ph * R * 1.6, 3 + ph * 6, 0, TAU); g.stroke();
-      }
-      g.restore();
-    }
-  }
-  hitStar(x, y) {
-    const st = this.star;
-    return st.show && Math.hypot(x - st.x, y - st.y) < this.starR * 2.1;
-  }
-
-  // ---- たなのつまみ（たなが閉じているとき）----
-  handleRect() { return { x: 18, y: this.H - 92, w: 132, h: 76 }; }
-  drawHandle(g, dpr) {
-    if (!this.handle.show || this.trayOpen > 0.5) return;
-    const r = this.handleRect();
-    const j = this.handle.hint > 0 ? Math.abs(Math.sin(this.t * 5)) * 8 * this.handle.hint : 0;
-    g.save(); g.translate(0, -j);
-    g.shadowColor = 'rgba(0,0,0,0.5)'; g.shadowBlur = 14; g.shadowOffsetY = 4;
-    const gr = g.createLinearGradient(0, r.y, 0, r.y + r.h);
-    gr.addColorStop(0, '#4a3524'); gr.addColorStop(1, '#2a1c12');
-    g.fillStyle = gr; this.round(g, r.x, r.y, r.w, r.h, 16); g.fill();
-    g.shadowBlur = 0; g.shadowOffsetY = 0;
-    g.fillStyle = '#9a6c44'; g.fillRect(r.x + 8, r.y + r.h - 18, r.w - 16, 6);
-    const ids = ['apple', 'cat', 'bus'];
-    ids.forEach((id, i) => {
-      const it = ITEMS.find(t => t.id === id);
-      const cell = { x: r.x + 8 + i * (r.w - 16) / 3, y: r.y + 6, w: (r.w - 16) / 3, h: r.h - 18, shelfY: r.y + r.h - 18 };
-      const tr = this.thumbRect(cell, it);
-      g.drawImage(pickMip(it.spr.base, tr.w * dpr), tr.x, tr.y, tr.w, tr.h);
-    });
-    g.restore();
-  }
-  hitHandle(x, y) {
-    if (!this.handle.show || this.trayOpen > 0.5) return false;
-    const r = this.handleRect();
-    return x > r.x - 20 && x < r.x + r.w + 20 && y > r.y - 30 && y < r.y + r.h + 20;
-  }
-
+export const UI = {
+  u: 1, trayH: 260, cards: [], tray: 1, trayT: 1,
+  zb: { x: 0, y: 0, r: 40, bump: 0 }, nb: { x: 0, y: 0, r: 56, on: 0, t: 0 },
+  layout() {
+    const W = V.W, H = V.H;
+    const u = this.u = Math.min(W / 1366, H / 1024);
+    this.trayH = clamp(H * 0.25, 150, 290);
+    V.trayH = this.trayH;
+    const ch = this.trayH - 34 * u, cw = Math.min(W * 0.25, ch * 1.42);
+    const gap = Math.min(40 * u, (W - cw * 3) / 4);
+    const x0 = (W - (cw * 3 + gap * 2)) / 2;
+    this.cards = [0, 1, 2].map(i => ({ x: x0 + i * (cw + gap), y: H - this.trayH + 12 * u, w: cw, h: ch }));
+    this.zb.r = 46 * u; this.zb.x = W - 70 * u; this.zb.y = 66 * u;
+    this.nb.r = 64 * u; this.nb.x = W - 96 * u; this.nb.y = H - this.trayH - 90 * u;
+  },
   update(dt) {
-    this.t += dt;
-    this.trayOpen += (this.trayTarget - this.trayOpen) * Math.min(1, dt * 7);
-    for (const k in this.bump) { this.bump[k] = Math.max(0, this.bump[k] - dt * 2.5); }
-    const st = this.star;
-    st.awake += ((st.on ? 1 : 0) - st.awake) * Math.min(1, dt * 3);
-    st.spin *= Math.exp(-dt * 3);
+    this.tray = lerp(this.tray, this.trayT, 1 - Math.exp(-8 * dt));
+    this.zb.bump = Math.max(0, this.zb.bump - dt * 2);
+    this.nb.t += dt;
+  },
+  trayOffset() { return (1 - this.tray) * (this.trayH + 30); },
+};
+
+// 写真を、外わくの下の中央が (cx, by)、外わくの高さ hpx で描く（画面の座標）
+export function drawMini(g, id, cx, by, hpx, o = {}) {
+  const sp = SPR[id];
+  if (!sp) return;
+  const k = hpx / sp.bh;
+  const img = o.sil ? sp.sil : pickMip(sp.levels, sp.W * k * V.dpr);
+  g.save();
+  g.translate(cx, by);
+  if (o.rot) g.rotate(o.rot);
+  const fl = o.flip ? -1 : 1;
+  g.scale(fl * k * (o.sx ?? 1), k * (o.sy ?? 1));
+  const ax = o.ax ?? 0.5, ay = o.ay ?? 1;
+  g.drawImage(img, 0, 0, img.width, img.height, -(sp.box.x0 + ax * sp.bw), -(sp.box.y0 + ay * sp.bh), sp.W, sp.H);
+  g.restore();
+}
+// 外わくの幅・高さの大きいほうを m px に
+export function fitMini(id, m) { const sp = SPR[id]; return sp ? m * sp.bh / Math.max(sp.bw, sp.bh) : m; }
+
+function rrect(g, x, y, w, h, r) {
+  g.beginPath();
+  g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
+  g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
+}
+
+// ---- 候補のカード ----
+// sizes: 場面の中で一番小さい物〜大きい物を、カードの中で 0.42〜1.0 の大きさで（対数で）見せる
+export function cardSizes(sc) {
+  const L = sc.cands.map(c => { const d = dims(c.item, c.s ?? 1); return Math.log(Math.max(d.w, d.h)); });
+  const lo = Math.min(...L), hi = Math.max(...L);
+  return L.map(l => 0.32 + 0.68 * (hi > lo ? (l - lo) / (hi - lo) : 1));
+}
+export function drawCards(g, sc, st, t) {
+  const off = UI.trayOffset();
+  if (off > UI.trayH + 20) return;
+  const u = UI.u;
+  // たな
+  g.save();
+  g.translate(0, off);
+  const ty = V.H - UI.trayH;
+  const tg = g.createLinearGradient(0, ty - 30 * u, 0, V.H);
+  tg.addColorStop(0, 'rgba(255,248,236,0)'); tg.addColorStop(0.18, 'rgba(255,246,230,0.55)'); tg.addColorStop(1, 'rgba(240,226,204,0.85)');
+  g.fillStyle = tg; g.fillRect(0, ty - 30 * u, V.W, UI.trayH + 30 * u);
+  const sizes = cardSizes(sc);
+  st.order.forEach((ci, i) => {
+    const c = UI.cards[i], cand = sc.cands[ci];
+    const out = st.out === ci;
+    const press = st.press === i ? 1 : 0;
+    const bob = Math.sin(t * 1.6 + i * 2.1) * 3 * u;
+    const lift = (st.hover === i ? -6 : 0) * u;
+    g.save();
+    const cx = c.x + c.w / 2, cy = c.y + c.h / 2 + bob + lift;
+    g.translate(cx, cy);
+    const sc2 = 1 - press * 0.05;
+    g.scale(sc2, sc2);
+    // かげ
+    g.fillStyle = 'rgba(60,40,20,0.18)'; rrect(g, -c.w / 2 + 4 * u, -c.h / 2 + 10 * u, c.w, c.h, 26 * u); g.fill();
+    // カード
+    const cg = g.createLinearGradient(0, -c.h / 2, 0, c.h / 2);
+    cg.addColorStop(0, '#fffdf8'); cg.addColorStop(1, '#f3e9da');
+    g.fillStyle = cg; rrect(g, -c.w / 2, -c.h / 2, c.w, c.h, 26 * u); g.fill();
+    g.strokeStyle = st.tried.has(ci) && !out ? 'rgba(255,170,90,0.75)' : 'rgba(200,180,150,0.6)';
+    g.lineWidth = 3 * u; g.stroke();
+    // 中身
+    const inner = Math.min(c.w, c.h) * 0.78;
+    const m = inner * sizes[ci];
+    const sp = SPR[cand.item];
+    if (sp) {
+      const r = cardFit(cand, m, c.w);
+      const by = c.h / 2 - 22 * u;
+      // 床のかげ
+      g.fillStyle = 'rgba(80,60,40,0.16)';
+      g.beginPath(); g.ellipse(0, by, Math.min(c.w * 0.42, r.w * 0.55), 8 * u, 0, 0, TAU); g.fill();
+      g.globalAlpha = out ? 0.16 : 1;
+      if (r.turn) drawMini(g, cand.item, 0, by - r.h / 2, r.hpx, { sil: out, rot: -cand.cardRot, ax: 0.5, ay: 0.5 });
+      else drawMini(g, cand.item, 0, by, r.hpx, { sil: out });
+      g.globalAlpha = 1;
+    }
+    g.restore();
+  });
+  g.restore();
+}
+export function hitCard(x, y) {
+  const off = UI.trayOffset();
+  if (off > 20) return -1;
+  for (let i = 0; i < 3; i++) {
+    const c = UI.cards[i];
+    if (x > c.x - 12 && x < c.x + c.w + 12 && y > c.y - 16 && y < c.y + c.h + 20) return i;
   }
-  draw(g, dpr) {
-    this.drawModes(g);
-    this.drawStar(g);
-    this.drawHandle(g, dpr);
-    this.drawTray(g, dpr);
+  return -1;
+}
+// カードの中の物の画面上の位置と大きさ（飛び出すときに使う）
+export function cardItemRect(sc, i, ci) {
+  const c = UI.cards[i], u = UI.u;
+  const sizes = cardSizes(sc);
+  const inner = Math.min(c.w, c.h) * 0.78;
+  const m = inner * sizes[ci];
+  const r = cardFit(sc.cands[ci], m, c.w);
+  return { cx: c.x + c.w / 2, by: c.y + c.h - 22 * u + UI.trayOffset(), hpx: r.h, turn: r.turn };
+}
+// カードの中の絵の大きさ（cardRot で横だおしの絵は縦横を入れかえる）。hpx は drawMini に渡す値、w/h は見た目の幅と高さ
+export function cardFit(cand, m, cw) {
+  const sp = SPR[cand.item];
+  const turn = !!cand.cardRot;
+  const asp = turn ? sp.bh / sp.bw : sp.bw / sp.bh;
+  let h = asp > 1 ? m / asp : m;
+  if (h * asp > cw * 0.86) h = cw * 0.86 / asp;
+  return { turn, w: h * asp, h, hpx: turn ? h * sp.bh / sp.bw : h };
+}
+
+// ---- 思い浮かべの吹き出し ----
+// head: 頭の画面位置, side: 吹き出しを出す向き
+export function drawBubble(g, sc, head, t, a) {
+  if (a <= 0.01) return;
+  const u = UI.u;
+  const bw = 300 * u, bh = 220 * u;
+  // 置き場所：頭の右上。画面からはみ出さないように
+  let bx = head[0] + 60 * u, by = head[1] - bh - 70 * u;
+  bx = clamp(bx, 20 * u, V.W - bw - 130 * u);
+  by = clamp(by, 20 * u, V.H - UI.trayH - bh - 30 * u);
+  const fy = Math.sin(t * 1.4) * 5 * u;
+  by += fy;
+  g.save();
+  g.globalAlpha = a;
+  const pop = E.ob(clamp(a));
+  // つながりの小さい丸
+  const cx = bx + bw * 0.25, cy = by + bh;
+  for (let i = 0; i < 3; i++) {
+    const k = (i + 1) / 4;
+    const x = lerp(cx, head[0] + 10 * u, k), y = lerp(cy, head[1] - 10 * u, k);
+    cloud(g, x, y, (14 - i * 4) * u * pop, true);
   }
-  round(g, x, y, w, h, r) {
-    g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
-    g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
+  g.translate(bx + bw / 2, by + bh / 2);
+  g.scale(pop, pop);
+  // 雲の形
+  g.save();
+  g.shadowColor = 'rgba(40,40,80,0.28)'; g.shadowBlur = 18 * u; g.shadowOffsetY = 6 * u;
+  g.fillStyle = '#fffefb';
+  cloudShape(g, 0, 0, bw, bh); g.fill();
+  g.restore();
+  g.save();
+  cloudShape(g, 0, 0, bw * 0.98, bh * 0.98); g.clip();
+  drawWish(g, sc, t, bw, bh, u);
+  g.restore();
+  g.restore();
+  return { x: bx, y: by, w: bw, h: bh };
+}
+function cloud(g, x, y, r, outline) {
+  g.fillStyle = '#fffefb'; g.beginPath(); g.arc(x, y, Math.max(1, r), 0, TAU); g.fill();
+  if (outline) { g.strokeStyle = 'rgba(180,170,200,0.55)'; g.lineWidth = 2; g.stroke(); }
+}
+function cloudShape(g, ox, oy, w, h) {
+  // もこもこの雲：まわりの丸＋まんなかの楕円（重ねて塗る）
+  g.beginPath();
+  const n = 11;
+  for (let i = 0; i < n; i++) {
+    const a = i / n * TAU + 0.2;
+    const cx = ox + Math.cos(a) * w * 0.34, cy = oy + Math.sin(a) * h * 0.3;
+    const r = Math.min(w, h) * (0.24 + 0.04 * Math.sin(i * 2.3));
+    g.moveTo(cx + r, cy); g.arc(cx, cy, r, 0, TAU);
+  }
+  g.moveTo(ox + w * 0.4, oy); g.ellipse(ox, oy, w * 0.4, h * 0.34, 0, 0, TAU);
+}
+
+// 「？」の影（ほしい物のかたち）
+function blob(g, path, t, u, qx, qy, qs = 1) {
+  g.save();
+  g.shadowColor = 'rgba(30,40,70,0.55)'; g.shadowBlur = 10 * u;
+  g.fillStyle = 'rgba(52,62,92,0.88)';
+  path(); g.fill();
+  g.restore();
+  const pulse = 1 + 0.08 * Math.sin(t * 3);
+  g.save();
+  g.translate(qx, qy); g.scale(pulse * qs, pulse * qs);
+  g.font = `bold ${46 * u}px "Hiragino Maru Gothic ProN", "Arial Rounded MT Bold", sans-serif`;
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillStyle = '#ffffff'; g.fillText('?', 0, 2 * u);
+  g.restore();
+}
+
+function drawWish(g, sc, t, bw, bh, u) {
+  const who = sc.who;
+  const w = sc.wish;
+  const fl = (SPR[who].meta.face || 1) !== 1;
+  const base = bh * 0.3;
+  switch (w) {
+    case 'bath': {
+      // 湯船の影にすわって、湯気
+      const hh = bh * 0.42;
+      drawMini(g, who, -bw * 0.02, base - hh * 0.05, hh, { flip: fl });
+      blob(g, () => { rrBlob(g, -bw * 0.3, base - hh * 0.42, bw * 0.6, hh * 0.62, 22 * u); }, t, u, 0, base - hh * 0.1);
+      wave(g, -bw * 0.3, base - hh * 0.42, bw * 0.6, t, u);
+      steam(g, -bw * 0.18, base - hh * 0.6, t, u); steam(g, bw * 0.16, base - hh * 0.65, t + 1, u);
+      break;
+    }
+    case 'house': {
+      const hh = bh * 0.4;
+      blob(g, () => { g.beginPath(); g.moveTo(-bw * 0.05, base); g.lineTo(-bw * 0.05, base - hh * 0.95); g.lineTo(bw * 0.15, base - hh * 1.45); g.lineTo(bw * 0.35, base - hh * 0.95); g.lineTo(bw * 0.35, base); g.closePath(); }, t, u, bw * 0.15, base - hh * 0.62);
+      drawMini(g, who, -bw * 0.22, base, hh * 0.85, { flip: fl });
+      break;
+    }
+    case 'ride': case 'drive': {
+      const hh = bh * 0.38;
+      const vx = Math.sin(t * 2) * 3 * u;
+      g.save(); g.translate(vx, 0);
+      g.save();
+      g.beginPath(); g.rect(-bw, -bh, bw * 2, base - hh * 0.3 + bh); g.clip();
+      drawMini(g, who, -bw * 0.02, base + hh * (w === 'ride' ? 0.6 : 0.25), w === 'ride' ? bh * 0.62 : hh * 1.15, { flip: fl });
+      g.restore();
+      blob(g, () => {
+        rrBlob(g, -bw * 0.32, base - hh * 0.42, bw * 0.64, hh * 0.5, 14 * u);
+        g.moveTo(-bw * 0.17 + 15 * u, base + 4 * u); g.arc(-bw * 0.17, base + 4 * u, 15 * u, 0, TAU);
+        g.moveTo(bw * 0.17 + 15 * u, base + 4 * u); g.arc(bw * 0.17, base + 4 * u, 15 * u, 0, TAU);
+      }, t, u, 0, base - hh * 0.17, 0.8);
+      g.restore();
+      speedLines(g, -bw * 0.36, base - hh * 0.25, t, u);
+      break;
+    }
+    case 'eat': {
+      const hh = bh * 0.52;
+      drawMini(g, who, -bw * 0.12, base + hh * 0.05, hh, { flip: fl });
+      blob(g, () => { g.beginPath(); g.ellipse(bw * 0.25, base - hh * 0.55, bw * 0.1, bw * 0.1, 0, 0, TAU); }, t, u, bw * 0.25, base - hh * 0.55, 0.7);
+      break;
+    }
+    case 'icecream': {
+      const hh = bh * 0.62;
+      drawMini(g, who, -bw * 0.12, base + hh * 0.12, hh, { flip: fl });
+      blob(g, () => { g.beginPath(); g.moveTo(bw * 0.12, base - hh * 0.62); g.lineTo(bw * 0.32, base - hh * 0.62); g.lineTo(bw * 0.22, base - hh * 0.18); g.closePath(); g.moveTo(bw * 0.32, base - hh * 0.64); g.arc(bw * 0.22, base - hh * 0.66, bw * 0.1, 0, Math.PI, true); }, t, u, bw * 0.22, base - hh * 0.6, 0.7);
+      break;
+    }
+    case 'carry': {
+      const hh = bh * 0.24;
+      drawMini(g, who, -bw * 0.05, base + 6 * u, hh * 1.3, { flip: fl });
+      blob(g, () => { g.beginPath(); g.ellipse(bw * 0.02, base - hh * 1.35, bw * 0.12, bw * 0.1, 0, 0, TAU); }, t + Math.sin(t * 4) * 0.2, u, bw * 0.02, base - hh * 1.35, 0.7);
+      // あしあとの点線（おうちへ）
+      g.fillStyle = 'rgba(120,90,60,0.6)';
+      for (let i = 0; i < 4; i++) { g.beginPath(); g.arc(-bw * 0.4 + i * 14 * u, base + 8 * u, 3 * u, 0, TAU); g.fill(); }
+      g.fillStyle = '#3a281a'; g.beginPath(); g.ellipse(-bw * 0.43, base + 8 * u, 12 * u, 5 * u, 0, 0, TAU); g.fill();
+      break;
+    }
+    case 'sleep': {
+      const hh = bh * 0.25;
+      blob(g, () => { rrBlob(g, -bw * 0.32, base - hh * 0.4, bw * 0.64, hh * 0.65, 12 * u); }, t, u, bw * 0.12, base - hh * 0.05, 0.7);
+      drawMini(g, who, -bw * 0.06, base - hh * 0.35, bw * 0.17, { rot: -Math.PI / 2, ax: 0.5, ay: 0.5, flip: fl });
+      for (let i = 0; i < 3; i++) {
+        const k = (t * 0.5 + i / 3) % 1;
+        g.strokeStyle = `rgba(120,150,220,${0.9 * (1 - k)})`; g.lineWidth = 2.5 * u;
+        g.beginPath(); g.arc(-bw * 0.22 + k * 30 * u, base - hh * 1.2 - k * 50 * u, (5 + k * 8) * u, 0, TAU); g.stroke();
+      }
+      break;
+    }
+    case 'fly': {
+      const hh = bh * 0.42;
+      const fyy = Math.sin(t * 1.8) * 6 * u;
+      g.strokeStyle = 'rgba(52,62,92,0.88)'; g.lineWidth = 2.5 * u;
+      g.beginPath(); g.moveTo(bw * 0.02, base - hh * 0.95 + fyy); g.lineTo(bw * 0.12, base - hh * 1.45 + fyy); g.stroke();
+      blob(g, () => { g.beginPath(); g.ellipse(bw * 0.14, base - hh * 1.85 + fyy, bw * 0.12, bw * 0.14, 0, 0, TAU); }, t, u, bw * 0.14, base - hh * 1.85 + fyy, 0.7);
+      drawMini(g, who, -bw * 0.02, base + fyy - hh * 0.05, hh, { flip: fl });
+      // 足もとの雲
+      g.fillStyle = 'rgba(200,220,245,0.9)';
+      for (let i = 0; i < 4; i++) { g.beginPath(); g.arc(-bw * 0.25 + i * bw * 0.16, base + hh * 0.22, 16 * u, 0, TAU); g.fill(); }
+      break;
+    }
+    case 'high': {
+      const hh = bh * 0.3;
+      // 太陽
+      g.fillStyle = '#ffd34d'; g.beginPath(); g.arc(bw * 0.3, -bh * 0.22, 16 * u, 0, TAU); g.fill();
+      g.strokeStyle = '#ffd34d'; g.lineWidth = 3 * u;
+      for (let i = 0; i < 8; i++) { const a = i * TAU / 8 + t * 0.5; g.beginPath(); g.moveTo(bw * 0.3 + Math.cos(a) * 21 * u, -bh * 0.22 + Math.sin(a) * 21 * u); g.lineTo(bw * 0.3 + Math.cos(a) * 28 * u, -bh * 0.22 + Math.sin(a) * 28 * u); g.stroke(); }
+      blob(g, () => { rrBlob(g, -bw * 0.16, base - hh * 1.1, bw * 0.3, hh * 1.1 + 16 * u, 8 * u); }, t, u, -bw * 0.01, base - hh * 0.4, 0.7);
+      drawMini(g, who, -bw * 0.01, base - hh * 1.1, hh * 0.85, { flip: fl });
+      g.fillStyle = 'rgba(120,160,90,0.6)'; g.fillRect(-bw * 0.5, base + 14 * u, bw, 6 * u);
+      break;
+    }
+    case 'spout': {
+      const hh = bh * 0.22;
+      // 海
+      g.fillStyle = 'rgba(80,150,210,0.5)'; g.fillRect(-bw * 0.5, base + 4 * u, bw, bh);
+      drawMini(g, who, 0, base + hh * 0.5, hh * 1.3, { flip: true });
+      // しおふき
+      const sx = -bw * 0.13;
+      g.strokeStyle = 'rgba(120,190,255,0.9)'; g.lineWidth = 6 * u; g.lineCap = 'round';
+      g.beginPath(); g.moveTo(sx, base - hh * 0.3); g.lineTo(sx, base - hh * 2.2); g.stroke();
+      g.fillStyle = 'rgba(160,210,255,0.9)';
+      for (let i = 0; i < 5; i++) { const a = -Math.PI / 2 + (i - 2) * 0.5; g.beginPath(); g.arc(sx + Math.cos(a) * 12 * u, base - hh * 2.2 + Math.sin(a) * 6 * u, 5 * u, 0, TAU); g.fill(); }
+      const by = Math.sin(t * 3) * 3 * u;
+      blob(g, () => { g.beginPath(); g.arc(sx, base - hh * 2.2 - 24 * u + by, 22 * u, 0, TAU); }, t, u, sx, base - hh * 2.2 - 24 * u + by, 0.65);
+      break;
+    }
   }
 }
-function mixCol(a, b, t) { return a.map((v, i) => Math.round(v + (b[i] - v) * t)).join(','); }
+function rrBlob(g, x, y, w, h, r) { rrect(g, x, y, w, h, r); }
+function wave(g, x, y, w, t, u) {
+  g.strokeStyle = 'rgba(160,210,255,0.95)'; g.lineWidth = 3 * u;
+  g.beginPath();
+  for (let i = 0; i <= 20; i++) { const xx = x + i / 20 * w; g.lineTo(xx, y + 4 * u + Math.sin(i * 0.9 + t * 3) * 2.5 * u); }
+  g.stroke();
+}
+function steam(g, x, y, t, u) {
+  g.strokeStyle = 'rgba(170,175,200,0.7)'; g.lineWidth = 3 * u; g.lineCap = 'round';
+  g.beginPath();
+  for (let i = 0; i <= 12; i++) { const k = i / 12; g.lineTo(x + Math.sin(k * 7 + t * 2.5) * 6 * u, y - k * 36 * u); }
+  g.stroke();
+}
+function speedLines(g, x, y, t, u) {
+  g.strokeStyle = 'rgba(120,130,170,0.6)'; g.lineWidth = 3 * u; g.lineCap = 'round';
+  for (let i = 0; i < 3; i++) {
+    const k = (t * 1.5 + i * 0.33) % 1;
+    g.globalAlpha = 1 - k;
+    g.beginPath(); g.moveTo(x - k * 30 * u, y + (i - 1) * 14 * u); g.lineTo(x - k * 30 * u - 22 * u, y + (i - 1) * 14 * u); g.stroke();
+  }
+  g.globalAlpha = 1;
+}
+
+// ---- ボタン ----
+export function drawButtons(g, st, t, got, total) {
+  const u = UI.u;
+  // 図鑑（本のアイコン＋集めたシールの小さな点）
+  const z = UI.zb;
+  const bump = 1 + 0.25 * Math.sin(Math.min(1, z.bump) * Math.PI);
+  g.save();
+  g.translate(z.x, z.y); g.scale(bump, bump);
+  g.fillStyle = 'rgba(40,30,20,0.2)'; g.beginPath(); g.arc(3 * u, 5 * u, z.r, 0, TAU); g.fill();
+  const bgc = g.createLinearGradient(0, -z.r, 0, z.r); bgc.addColorStop(0, '#fff8ec'); bgc.addColorStop(1, '#f2dcc0');
+  g.fillStyle = bgc; g.beginPath(); g.arc(0, 0, z.r, 0, TAU); g.fill();
+  g.strokeStyle = '#e0b98a'; g.lineWidth = 3 * u; g.stroke();
+  // 本
+  const bw = z.r * 0.62, bh = z.r * 0.72;
+  g.fillStyle = '#e8574f'; rrect(g, -bw, -bh * 0.55, bw * 0.98, bh * 1.1, 5 * u); g.fill();
+  g.fillStyle = '#4a8fe0'; rrect(g, bw * 0.02, -bh * 0.55, bw * 0.98, bh * 1.1, 5 * u); g.fill();
+  g.fillStyle = '#fff'; rrect(g, -bw * 0.85, -bh * 0.42, bw * 0.75, bh * 0.85, 3 * u); g.fill(); rrect(g, bw * 0.1, -bh * 0.42, bw * 0.75, bh * 0.85, 3 * u); g.fill();
+  g.save(); g.translate(-bw * 0.47, 0); g.scale(u * 1.1, u * 1.1); g.fillStyle = '#ff6b93'; heart(g); g.restore();
+  g.save(); g.translate(bw * 0.48, 0); g.scale(u * 1.1, u * 1.1); g.fillStyle = '#ffc93a'; star(g, 8); g.restore();
+  g.restore();
+  // 集めた数を点で（数字は出さない）
+  for (let i = 0; i < total; i++) {
+    const a = Math.PI * 0.5 + (i - (total - 1) / 2) * 0.22;
+    const x = z.x + Math.cos(a) * (z.r + 12 * u), y = z.y + Math.sin(a) * (z.r + 12 * u);
+    g.fillStyle = i < got ? '#ffb02e' : 'rgba(255,255,255,0.55)';
+    g.strokeStyle = 'rgba(120,80,30,0.4)'; g.lineWidth = 1.5;
+    g.beginPath(); g.arc(x, y, 5 * u, 0, TAU); g.fill(); g.stroke();
+  }
+  // つぎへ
+  const n = UI.nb;
+  if (n.on > 0.02) {
+    const p = E.ob(clamp(n.on));
+    const pulse = 1 + 0.06 * Math.sin(n.t * 4);
+    g.save(); g.translate(n.x, n.y); g.scale(p * pulse, p * pulse);
+    g.fillStyle = 'rgba(30,60,20,0.25)'; g.beginPath(); g.arc(4 * u, 6 * u, n.r, 0, TAU); g.fill();
+    const gc = g.createLinearGradient(0, -n.r, 0, n.r); gc.addColorStop(0, '#8ee26a'); gc.addColorStop(1, '#3fae3a');
+    g.fillStyle = gc; g.beginPath(); g.arc(0, 0, n.r, 0, TAU); g.fill();
+    g.strokeStyle = '#fff'; g.lineWidth = 5 * u; g.stroke();
+    g.fillStyle = '#fff';
+    const a = n.r * 0.5;
+    g.beginPath(); g.moveTo(-a * 0.55, -a * 0.8); g.lineTo(a * 0.75, 0); g.lineTo(-a * 0.55, a * 0.8); g.closePath();
+    g.lineJoin = 'round'; g.lineWidth = 8 * u; g.strokeStyle = '#fff'; g.stroke(); g.fill();
+    g.restore();
+  }
+}
+export function star(g, r) {
+  g.beginPath();
+  for (let k = 0; k < 10; k++) { const b = k * Math.PI / 5 - Math.PI / 2, rr = k % 2 ? r * 0.45 : r; g.lineTo(Math.cos(b) * rr, Math.sin(b) * rr); }
+  g.closePath(); g.fill();
+}
+export function hitZukanBtn(x, y) { const z = UI.zb; return Math.hypot(x - z.x, y - z.y) < z.r + 16; }
+export function hitNextBtn(x, y) { const n = UI.nb; return n.on > 0.5 && Math.hypot(x - n.x, y - n.y) < n.r + 20; }
+
+// ---- 図鑑の画面 ----
+export const ZB = { open: 0, target: 0, cells: [] };
+export function layoutZukan(n) {
+  const u = UI.u, W = V.W, H = V.H;
+  const cols = 4, rows = Math.ceil(n / cols);
+  const pad = 40 * u, top = 120 * u;
+  const cw = (W - pad * 2 - (cols - 1) * 24 * u) / cols;
+  const chh = (H - top - pad - (rows - 1) * 24 * u) / rows;
+  const ch = Math.min(chh, cw * 0.8);
+  const total = rows * ch + (rows - 1) * 24 * u;
+  const y0 = top + (H - top - pad - total) / 2;
+  ZB.cells = [];
+  for (let i = 0; i < n; i++) {
+    const c = i % cols, r = (i / cols) | 0;
+    ZB.cells.push({ x: pad + c * (cw + 24 * u), y: y0 + r * (ch + 24 * u), w: cw, h: ch });
+  }
+  ZB.close = { x: W - 70 * u, y: 66 * u, r: 46 * u };
+}
+export function drawZukan(g, scenes, got, thumbs, t) {
+  const a = E.o(ZB.open);
+  if (a < 0.01) return;
+  const u = UI.u;
+  g.save();
+  g.globalAlpha = a;
+  // 紙のページ
+  const bg = g.createLinearGradient(0, 0, 0, V.H);
+  bg.addColorStop(0, '#fbf3e4'); bg.addColorStop(1, '#efdfc4');
+  g.fillStyle = bg; g.fillRect(0, 0, V.W, V.H);
+  g.fillStyle = 'rgba(180,140,90,0.08)';
+  for (let y = 0; y < V.H; y += 28 * u) g.fillRect(0, y, V.W, 1.5 * u);
+  // 見出しの飾り（文字なし）：ハートと星
+  g.save(); g.translate(V.W / 2 - 40 * u, 62 * u); g.scale(2.6 * u, 2.6 * u); g.fillStyle = '#ff6b93'; heart(g); g.restore();
+  g.save(); g.translate(V.W / 2 + 40 * u, 62 * u); g.fillStyle = '#ffc93a'; star(g, 24 * u); g.restore();
+  const off = (1 - a) * 60 * u;
+  scenes.forEach((sc, i) => {
+    const c = ZB.cells[i];
+    if (!c) return;
+    const have = got.has(sc.id);
+    g.save();
+    g.translate(0, off);
+    const wob = have ? Math.sin(t * 1.2 + i) * 0.012 : 0;
+    g.translate(c.x + c.w / 2, c.y + c.h / 2); g.rotate(wob + ((i * 37) % 7 - 3) * 0.006);
+    g.fillStyle = 'rgba(80,50,20,0.18)'; rrect(g, -c.w / 2 + 4 * u, -c.h / 2 + 8 * u, c.w, c.h, 18 * u); g.fill();
+    g.fillStyle = have ? '#ffffff' : '#ede3d2'; rrect(g, -c.w / 2, -c.h / 2, c.w, c.h, 18 * u); g.fill();
+    const m = 10 * u;
+    g.save(); rrect(g, -c.w / 2 + m, -c.h / 2 + m, c.w - m * 2, c.h - m * 2, 12 * u); g.clip();
+    if (have && thumbs[sc.id]) {
+      g.drawImage(thumbs[sc.id], -c.w / 2 + m, -c.h / 2 + m, c.w - m * 2, c.h - m * 2);
+    } else {
+      g.fillStyle = have ? '#dfe9f2' : '#e2d6c2'; g.fillRect(-c.w / 2, -c.h / 2, c.w, c.h);
+      // まだの場面：依頼者だけ（影）＋？
+      const sp = SPR[sc.who];
+      if (sp) {
+        const hh = fitMini(sc.who, c.h * 0.6);
+        g.globalAlpha = have ? 1 : 0.32;
+        drawMini(g, sc.who, -c.w * 0.12, c.h * 0.34, hh, { sil: !have, flip: (sp.meta.face || 1) !== 1 });
+        g.globalAlpha = 1;
+      }
+      if (!have) {
+        g.font = `bold ${54 * u}px "Hiragino Maru Gothic ProN", "Arial Rounded MT Bold", sans-serif`;
+        g.textAlign = 'center'; g.textBaseline = 'middle';
+        g.fillStyle = 'rgba(150,120,90,0.55)'; g.fillText('?', c.w * 0.25, 0);
+      }
+    }
+    g.restore();
+    if (have) {
+      // シールの星
+      g.save(); g.translate(c.w / 2 - 18 * u, -c.h / 2 + 18 * u); g.rotate(t * 0.3 + i);
+      g.fillStyle = '#ffc93a'; g.strokeStyle = '#fff'; g.lineWidth = 3 * u; star(g, 18 * u); g.stroke(); g.fill(); g.restore();
+    }
+    g.restore();
+  });
+  // とじる（×ではなく、もどる矢印）
+  const cb = ZB.close;
+  g.save(); g.translate(cb.x, cb.y);
+  g.fillStyle = 'rgba(40,30,20,0.2)'; g.beginPath(); g.arc(3 * u, 5 * u, cb.r, 0, TAU); g.fill();
+  g.fillStyle = '#7cc3ff'; g.beginPath(); g.arc(0, 0, cb.r, 0, TAU); g.fill();
+  g.strokeStyle = '#fff'; g.lineWidth = 4 * u; g.stroke();
+  g.strokeStyle = '#fff'; g.lineWidth = 8 * u; g.lineCap = 'round'; g.lineJoin = 'round';
+  const r = cb.r * 0.42;
+  g.beginPath(); g.moveTo(r * 0.6, -r); g.lineTo(-r * 0.5, 0); g.lineTo(r * 0.6, r); g.stroke();
+  g.restore();
+  g.restore();
+}
+export function hitZukan(x, y) {
+  if (ZB.open < 0.6) return null;
+  const cb = ZB.close;
+  if (Math.hypot(x - cb.x, y - cb.y) < cb.r + 16) return 'close';
+  for (let i = 0; i < ZB.cells.length; i++) {
+    const c = ZB.cells[i];
+    if (x > c.x && x < c.x + c.w && y > c.y && y < c.y + c.h) return i;
+  }
+  return 'bg';
+}
+
+// 読みこみ中
+export function drawLoading(g, p, t) {
+  g.fillStyle = '#cfe6f7'; g.fillRect(0, 0, V.W, V.H);
+  const u = UI.u, cx = V.W / 2, cy = V.H / 2, r = 70 * u;
+  g.strokeStyle = 'rgba(255,255,255,0.7)'; g.lineWidth = 14 * u; g.lineCap = 'round';
+  g.beginPath(); g.arc(cx, cy, r, 0, TAU); g.stroke();
+  g.strokeStyle = '#ffb02e';
+  g.beginPath(); g.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + TAU * clamp(p)); g.stroke();
+  for (let i = 0; i < 3; i++) {
+    const a = t * 2 + i * TAU / 3;
+    g.fillStyle = ['#ff6b93', '#59c7ff', '#7be38a'][i];
+    g.beginPath(); g.arc(cx + Math.cos(a) * r * 0.45, cy + Math.sin(a) * r * 0.45, 10 * u, 0, TAU); g.fill();
+  }
+}
