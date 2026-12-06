@@ -160,6 +160,7 @@
     var btns = this.renderer.uiButtons();
     for (var i = 0; i < btns.length; i++) {
       var b = btns[i];
+      if (b.id === 'help' && this.ui.menuTarget) continue; // 面えらびを開いている間は、お助けの星は出ていない
       if (Math.hypot(x - b.x, y - b.y) <= b.r * 1.25) return b.id;
     }
     return null;
@@ -843,7 +844,7 @@
   /* ---------- お助け（BRIEF-HELP） ---------- */
   // 押すと、今の状態から次の一手を考え（js/helper.js）、その一手だけをふつうの速さで実行する。
   // 考えるのは1フレームに少しずつ（画面は止めない）。上限の時間をこえたら詰みとして、最初からやり直して最初の一手をする
-  var HELP_SLICE_MS = 10, HELP_LIMIT_MS = 2500, HELP_MAX_STEPS = 400000;
+  var HELP_SLICE_MS = 10, HELP_LIMIT_MS = 3000, HELP_MAX_STEPS = 150000;
   function nowMs() { return root.performance && root.performance.now ? root.performance.now() : Date.now(); }
 
   Game.prototype.helpCancel = function () {

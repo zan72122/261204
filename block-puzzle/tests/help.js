@@ -16,7 +16,7 @@ var PLANS = require('../js/helpplans.js');
 var DT = Helper.DT;
 
 // 応答の上限（ゲームの js/main.js と同じ）。歩み数の上限と、時間の上限
-var MAX_STEPS = 400000, LIMIT_MS = 2500;
+var MAX_STEPS = 150000, LIMIT_MS = 3000;
 
 var args = process.argv.slice(2);
 var only = args.filter(function (a) { return /^\d+$/.test(a); }).map(Number);
@@ -130,6 +130,7 @@ if (parts.indexOf('a') >= 0) {
   });
 }
 
+var allFirst = []; // (b) の1回目の押しの歩み数（やり直しになったものは Infinity）
 if (parts.indexOf('b') >= 0) {
   console.log('---- (b) 模範から外れた途中の状態から ----');
   ids.forEach(function (id) {
@@ -157,6 +158,8 @@ if (parts.indexOf('b') >= 0) {
       if (good) ok++;
       else notes.push(c.name + ': ' + (first.restart ? 'restart ' : '') + r.log.slice(0, 6).join(' | '));
       if (first.restart) notes.push(c.name + ': first press restarted (' + (first.restart.proven ? 'proven dead end' : 'over budget') + ')');
+      else if (first.ms > 1000) notes.push(c.name + ': slow first press ' + first.ms + 'ms ' + first.steps + 'steps <' + first.via + '>');
+      allFirst.push(first.restart ? Infinity : first.steps);
     });
     report('L' + id + ' help from off-path states reaches the clear', ok === total, ok + '/' + total + ' cleared, first press restarted ' + restarts);
     notes.forEach(function (n) { console.log('    ' + n); });
@@ -169,7 +172,8 @@ if (parts.indexOf('c') >= 0) {
   var deadCases = [
     { id: 2, drop: 'a', why: 'one of the two bridge blocks is gone' },
     { id: 7, drop: 'b', why: 'the blue to transfer into is gone' },
-    { id: 19, drop: 'b', why: 'the blue blocks for the panel are gone' }
+    { id: 19, drop: 'b', why: 'the blue blocks for the panel are gone' },
+    { id: 50, drop: 'b', why: 'the blue to transfer into is gone' }
   ];
   deadCases.forEach(function (dc) {
     if (only.length && only.indexOf(dc.id) < 0) return;
@@ -180,6 +184,7 @@ if (parts.indexOf('c') >= 0) {
     w.blocks = w.blocks.filter(function (B) { return B.letter !== dc.drop; });
     if (w.blocks.length === before) { report('L' + dc.id + ' dead-end setup', false, 'no block ' + dc.drop); return; }
     var st = { rest: null }, p = press(w, st);
+    noteWorst(dc.id, p);
     // くらべる相手：ふつうに最初から押したときの1回目
     var w2 = fresh(dc.id);
     press(w2, { rest: null });
@@ -192,6 +197,12 @@ if (parts.indexOf('c') >= 0) {
   });
 }
 
+if (allFirst.length) {
+  allFirst.sort(function (p, q) { return p - q; });
+  var pct = function (q) { return allFirst[Math.min(allFirst.length - 1, Math.floor(allFirst.length * q))]; };
+  console.log('(b) first press steps: median ' + pct(0.5) + ', 90% ' + pct(0.9) + ', 99% ' + pct(0.99) + ', restarts ' +
+    allFirst.filter(function (v) { return v === Infinity; }).length + '/' + allFirst.length);
+}
 console.log('worst single press: ' + worstAll.steps + ' steps (L' + worstAll.level + '), ' + worstAll.ms + ' ms (L' + worstAll.msLevel + ')');
 report('every press stays under the response limit (' + MAX_STEPS + ' steps)', worstAll.steps <= MAX_STEPS * 2);
 console.log('time ' + ((Date.now() - t00) / 1000).toFixed(1) + 's');

@@ -1,6 +1,6 @@
 /*
  * ブロック合体パズル — お助け（BRIEF-HELP）：面ごとに前もって用意した「最初からクリアまでの手の列」。
- * tests/help-plans.js で作る（幅優先の探索。重い面は模範解答の流れを道しるべにした探索）。
+ * tests/help-plans.js --build で作る（幅優先の探索。重い面は模範解答の流れを道しるべにした探索。第6・34面は手で作った列）。
  * お助けはこれをそのまま再生するのではなく、今の状態から「この列のどこに合流すればクリアまで届くか」を
  * 実際に流して確かめるのに使う（js/helper.js の Search）。手の名前は js/helper.js の parseAct を見る。
  */
@@ -12,6 +12,7 @@
     3: 'climbR jumpR detach jumpR leapR',
     4: 'climbR jumpR jumpL detach detach jumpL leapL',
     5: 'climbR jumpL jumpR leapR detach detach jumpR leapR',
+    6: 'walkL walkL goto15 detach detach jumpR leapR jumpL detach detach goto1',
     7: 'leapR tap0 hopL jumpR',
     8: 'walkR tap0 jumpR leapR jumpUp',
     9: 'leapR jumpR walkR tap0 hopL jumpR',
@@ -39,6 +40,7 @@
     31: 'leapR leapL leapR jumpR leapR',
     32: 'leapR climbL leapR detach jumpR',
     33: 'climbL jumpR jumpR jumpR tap1 leapR jumpR detach',
+    34: 'walkL walkL walkR walkR walkR flyR0 climbR hopR wait jumpR leapR',
     35: 'jumpL jumpL jumpR leapR',
     36: 'jumpL leapR jumpR',
     37: 'leapR jumpR jumpL leapL jumpL jumpR leapR',
@@ -53,7 +55,8 @@
     46: 'climbR jumpR jumpL jumpL detach jumpL',
     47: 'climbR jumpL leapL',
     48: 'jumpL leapR leapR',
-    49: 'walkR jumpL tap1 jumpR leapR leapR'
+    49: 'walkR jumpL tap1 jumpR leapR leapR',
+    50: 'walkR leapL tap1 jumpR leapR leapR'
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = HELP_PLANS;
   root.BP = root.BP || {};

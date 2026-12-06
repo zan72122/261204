@@ -115,6 +115,12 @@
       case 'jump': {
         if (this.t <= DT + 1e-9) return a.late ? { dir: 0, held: true, jump: true } : { dir: d, held: true, jump: true, flickDir: d };
         if (!b.grounded) this.air = true;
+        // 跳んでいるとちゅうで、乗り移れるようになったらすぐ乗り移る（風で流される面など。手の名前は flyR3 のように）
+        if (a.fly !== undefined && this.air && !this.flew) {
+          var F = null;
+          for (var fi = 0; fi < w.blocks.length; fi++) if (w.blocks[fi].id === a.fly) F = w.blocks[fi];
+          if (F && w.canTransferTo(F)) { this.flew = true; var fc = blockCenter(w, F); return { dir: d, held: !!d, tap: { x: fc.x, y: fc.y } }; }
+        }
         if (this.air && b.grounded) { this.settle(); return STILL; }
         if (!this.air && this.t > 0.3) { this.settle(); return STILL; } // 跳べなかった
         if (a.short && this.t > a.short) return STILL;
@@ -210,7 +216,7 @@
     if (!a) return '-';
     var d = a.dir > 0 ? 'R' : a.dir < 0 ? 'L' : '';
     if (a.kind === 'walk') return 'walk' + d;
-    if (a.kind === 'jump') return (a.short ? 'hop' : a.late ? 'climb' : 'jump') + (d || 'Up');
+    if (a.kind === 'jump') return a.fly !== undefined ? 'fly' + (d || 'Up') + a.fly : (a.short ? 'hop' : a.late ? 'climb' : 'jump') + (d || 'Up');
     if (a.kind === 'leap') return 'leap' + d;
     if (a.kind === 'detach') return 'detach';
     if (a.kind === 'tap') return 'tap' + a.id;
@@ -225,6 +231,7 @@
     if (str === 'wait') return { kind: 'wait' };
     if ((m = /^tap(\d+)$/.exec(str))) return { kind: 'tap', id: +m[1] };
     if ((m = /^goto(-?[\d.]+)$/.exec(str))) return { kind: 'goto', x: +m[1] };
+    if ((m = /^fly(R|L|Up)(\d+)$/.exec(str))) return { kind: 'jump', dir: m[1] === 'R' ? 1 : m[1] === 'L' ? -1 : 0, fly: +m[2] };
     if ((m = /^(walk|jump|hop|climb|leap)(R|L|Up)$/.exec(str))) {
       var d = m[2] === 'R' ? 1 : m[2] === 'L' ? -1 : 0;
       if (m[1] === 'hop') return { kind: 'jump', dir: d, short: 0.12 };
@@ -273,6 +280,17 @@
     if (w.sw) s += w.sw.active ? 'w' : '-';
     return s;
   }
+  // 形の目じるし：どのブロックかは問わず、体の色と形（芯から見たマスの並び）・割れたパネル・スイッチ。
+  // 同じ形のブロックがいくつもある面で、手の列とちがうブロックを集めても合流できるように
+  function sigShape(w) {
+    var b = w.body, rel = w.bodyRel(), cs = [];
+    for (var i = 0; i < rel.length; i++) cs.push(rel[i][0] + ',' + rel[i][1]);
+    cs.sort();
+    var s = b.color + ':' + cs.join(' ') + '|';
+    for (var k = 0; k < w.panels.length; k++) s += w.panels[k].broken ? '1' : '0';
+    if (w.sw) s += w.sw.active ? 'w' : '-';
+    return s;
+  }
   // 細かい目じるし：上に加えて、バラのブロックの位置（マス単位）とシーソーの傾き
   function sigFine(w) {
     var s = sig(w) + '|';
@@ -287,10 +305,10 @@
   function refInfo(def, plan) {
     var key = def.id + '|' + plan.map(actName).join(' ');
     if (refCache[key]) return refCache[key];
-    var w = new Engine.World(def), info = { plan: plan, sig: [], fine: [], x: [], y: [], ok: false };
+    var w = new Engine.World(def), info = { plan: plan, sig: [], fine: [], shape: [], x: [], y: [], ok: false };
     for (var g = 0; g < 1000 && w.state === 'intro'; g++) { w.step(DT, { skip: true }); w.events.length = 0; }
     for (var i = 0; i < plan.length; i++) {
-      info.sig.push(sig(w)); info.fine.push(sigFine(w)); info.x.push(w.body.x); info.y.push(w.body.y);
+      info.sig.push(sig(w)); info.fine.push(sigFine(w)); info.shape.push(sigShape(w)); info.x.push(w.body.x); info.y.push(w.body.y);
       if (runAction(w, plan[i]).cleared) { info.ok = i === plan.length - 1; break; }
     }
     refCache[key] = info;
@@ -336,17 +354,31 @@
     if (Math.abs(w.body.x - R.x[i]) > 0.05) rest = [{ kind: 'goto', x: R.x[i] }].concat(rest);
     return rest;
   };
-  // w で合流できそうな手の番号（クリアに近いものから）
+  // w で合流できそうな手の番号（クリアに近いものから）。fine：細かい目じるしで／ふだん：同じブロックの所、つぎに同じ形の所
   Search.prototype.candidates = function (w, fine) {
-    var R = this.ref, s = fine ? sigFine(w) : sig(w), list = fine ? R.fine : R.sig, out = [];
-    for (var i = R.plan.length - 1; i >= 0; i--) if (list[i] === s) out.push(i);
+    var R = this.ref, out = [], i;
+    if (fine) {
+      var f = sigFine(w);
+      for (i = R.plan.length - 1; i >= 0; i--) if (R.fine[i] === f) out.push(i);
+      return out;
+    }
+    var s = sig(w), h = sigShape(w);
+    for (i = R.plan.length - 1; i >= 0; i--) if (R.sig[i] === s) out.push(i);
+    for (i = R.plan.length - 1; i >= 0; i--) if (R.sig[i] !== s && R.shape[i] === h) out.push(i);
     return out;
   };
-  // のこりの手数の見つもり：同じ目じるしの所から手の列の終わりまで（合う所がなければ、列ぜんぶ＋1）
+  // いちばん先で、形の目じるしが合う手の番号（なければ -1）
+  Search.prototype.shapeAt = function (w) {
+    var R = this.ref, h = sigShape(w);
+    for (var i = R.plan.length - 1; i >= 0; i--) if (R.shape[i] === h) return i;
+    return -1;
+  };
+  // のこりの手数の見つもり：同じ目じるし（同じブロック、なければ同じ形）の所から手の列の終わりまで（合う所がなければ、列ぜんぶ＋1）
   Search.prototype.estimate = function (w) {
     var R = this.ref, s = sig(w), n = R.plan.length;
     for (var i = n - 1; i >= 0; i--) if (R.sig[i] === s) return n - i;
-    return n + 1;
+    var j = this.shapeAt(w);
+    return j >= 0 ? n - j : n + 1;
   };
   // w0 から手の列を流して、クリアまで届くか（手1つごとに区切る）
   Search.prototype.verify = function* (w0, plan) {
@@ -372,7 +404,8 @@
     // ③ 今の状態から手を広げて、クリアそのもの・または手の列に合流できる所を探す。
     //    近い順（手数＋のこりの見つもりの小さい順。見つもりは「手の列のどの目じるしと同じか」）に調べる
     var heap = new Heap(), seen = new Set([stateKey(this.S)]), seq = 0;
-    heap.push({ w: this.S, path: [], f: this.lambda * this.estimate(this.S), seq: seq++ });
+    var tried = {}; // 形の目じるしで合流を確かめた所（同じ手の番号・同じ体の位置は1回だけ）
+    heap.push({ w: this.S, path: [], f: this.lambda * this.estimate(this.S), seq: seq++, sh: this.shapeAt(this.S) });
     while (heap.size()) {
       var node = heap.pop();
       this.nodes++;
@@ -386,11 +419,21 @@
         var k = stateKey(cw);
         if (seen.has(k)) continue;
         seen.add(k);
-        heap.push({ w: cw, path: path, f: path.length + this.lambda * this.estimate(cw), seq: seq++ });
+        var sh = this.shapeAt(cw);
+        heap.push({ w: cw, path: path, f: path.length + this.lambda * this.estimate(cw), seq: seq++, sh: sh });
         var cc = this.candidates(cw, true);
         for (var j = 0; j < cc.length && j < 2; j++) {
           var p2 = this.suffixFrom(cw, cc[j]);
           if (yield* this.verify(cw, p2)) return this.finish(path.concat(p2), 'search+ref');
+        }
+        // 形が手の列のより先の所と同じになったら（ちがうブロックで同じ形を作れたら）、そこから続けられるか確かめる
+        if (!cc.length && sh > node.sh) {
+          var tk = sh + '@' + Math.round(cw.body.x) + ',' + Math.round(cw.body.y);
+          if (!tried[tk]) {
+            tried[tk] = true;
+            var p3 = this.suffixFrom(cw, sh);
+            if (yield* this.verify(cw, p3)) return this.finish(path.concat(p3), 'search+ref');
+          }
         }
       }
     }
@@ -446,7 +489,7 @@
   };
 
   var Helper = {
-    LAMBDA: 0.5,   // 探索で「のこりの見つもり」をどれだけ重く見るか（0 なら幅優先と同じ）
+    LAMBDA: 0,     // 探索で「のこりの見つもり」をどれだけ重く見るか（0 なら手数の少ない順＝幅優先。くらべて、これがいちばん早く見つかった）
     DT: DT,
     cloneWorld: cloneWorld,
     Program: Program,
@@ -458,6 +501,7 @@
     parsePlan: parsePlan,
     sig: sig,
     sigFine: sigFine,
+    sigShape: sigShape,
     refInfo: refInfo,
     replay: replay,
     Search: Search,
