@@ -5,7 +5,7 @@
   'use strict';
 
   var BP = root.BP;
-  var Engine = BP.Engine, LEVELS = BP.LEVELS, Sfx = BP.Sfx;
+  var Engine = BP.Engine, LEVELS = BP.LEVELS, Sfx = BP.Sfx, Helper = BP.Helper;
   var DT = 1 / 120;
   var STORE = 'bp-progress-v1';
 
@@ -75,6 +75,8 @@
     this.pending = { jump: false, detach: false, skip: false, flickDir: 0, tap: null, transfer: false };
     this.transition = null;
     this.celebrate = 0;
+    // お助け（BRIEF-HELP）：idle＝待ち／think＝次の一手を考え中（世界は止めておく）／run＝一手を実行中（指の入力は受け付けない）
+    this.help = { state: 'idle', search: null, runner: null, rest: null, t0: 0, restarted: false, log: [] };
     this.input = new BP.Input(canvas, {
       onAny: function () { Sfx.unlock(); },
       uiHit: function (x, y) { return self.uiHit(x, y); },
@@ -105,6 +107,7 @@
 
   /* ---------- 面の読み込み ---------- */
   Game.prototype.loadLevel = function (i, first) {
+    if (this.help) this.helpCancel();
     this.levelIndex = i;
     this.def = LEVELS[i];
     this.world = new Engine.World(this.def);
@@ -157,6 +160,7 @@
     var btns = this.renderer.uiButtons();
     for (var i = 0; i < btns.length; i++) {
       var b = btns[i];
+      if (b.id === 'help' && this.ui.menuTarget) continue; // 面えらびを開いている間は、お助けの星は出ていない
       if (Math.hypot(x - b.x, y - b.y) <= b.r * 1.25) return b.id;
     }
     return null;
@@ -164,7 +168,9 @@
 
   Game.prototype.onUI = function (id) {
     if (this.transition) return;
+    if (id === 'help') { this.helpPress(); return; }
     if (id === 'menu') {
+      this.helpCancel();
       Sfx.ui();
       this.ui.menuTarget = this.ui.menuTarget ? 0 : 1;
       this.ui.pressedCard = -1;
@@ -173,6 +179,7 @@
     } else if (id === 'rewind') {
       if (this.ui.menuTarget) { this.ui.menuTarget = 0; }
       if (this.celebrate > 0) return;
+      this.helpCancel();
       this.rewind();
     }
   };
@@ -221,6 +228,7 @@
   // 画面のタップ（px）→ マス単位。となりの違う色のブロックなら乗り移りを予約して true を返す
   Game.prototype.onTap = function (px, py) {
     if (this.ui.menuTarget || this.transition || this.celebrate > 0) return false;
+    if (this.help.state !== 'idle') return false; // お助けの最中は、指の操作を受け付けない
     var w = this.world, r = this.renderer;
     if (w.state !== 'play' || !r.T) return false;
     var tx = (px - r.ox) / r.T, ty = (py - r.oy) / r.T;
@@ -791,7 +799,11 @@
     if (inp.detach) pend.detach = true;
     if (inp.skip) pend.skip = true;
     if (inp.transfer) pend.transfer = true;
-    var paused = ui.menuTarget > 0 || this.transition;
+    // お助け：考え中は世界を止めておく（考えた結果が、そのまま本物の世界で起きるように）。考え中・実行中は指の入力を捨てる
+    var help = this.help;
+    if (help.state === 'think') this.helpThink();
+    if (help.state !== 'idle') { pend.jump = pend.detach = pend.skip = pend.transfer = false; pend.tap = null; pend.flickDir = 0; inp.dir = 0; inp.held = false; }
+    var paused = ui.menuTarget > 0 || this.transition || help.state === 'think';
     if (paused) { pend.jump = pend.detach = pend.skip = pend.transfer = false; pend.tap = null; inp.dir = 0; inp.held = false; }
 
     if (fx.hitstop > 0) {
@@ -800,7 +812,7 @@
       this.acc += dt;
       var n = 0;
       while (this.acc >= DT && n < 6) {
-        var stepIn = { dir: inp.dir, held: inp.held, jump: pend.jump, detach: pend.detach, skip: pend.skip, flickDir: pend.flickDir,
+        var stepIn = help.state === 'run' ? this.helpInput() : { dir: inp.dir, held: inp.held, jump: pend.jump, detach: pend.detach, skip: pend.skip, flickDir: pend.flickDir,
           tap: pend.tap, transfer: pend.transfer };
         pend.jump = pend.detach = pend.skip = pend.transfer = false; pend.flickDir = 0; pend.tap = null;
         var wb = this.world.body, wec = this.world.eyeCell();
@@ -816,6 +828,10 @@
 
     this.updateHints(dt);
     this.updateFx(dt);
+    // お助けの星：考え中・実行中は光る（考え中は回る）
+    ui.helpGlow = (ui.helpGlow || 0) + ((help.state !== 'idle' ? 1 : 0) - (ui.helpGlow || 0)) * Math.min(1, dt * 8);
+    if (help.state === 'think') ui.helpSpin = (ui.helpSpin || 0) + dt * 5;
+    else ui.helpSpin = (ui.helpSpin || 0) * Math.max(0, 1 - dt * 6);
 
     // クリアしたら次の面へ
     if (this.world.finished && !this.transition && !this.celebrate) {
@@ -823,6 +839,61 @@
       else this.startCelebration();
     }
     if (this.celebrate > 0) this.updateCelebration(dt);
+  };
+
+  /* ---------- お助け（BRIEF-HELP） ---------- */
+  // 押すと、今の状態から次の一手を考え（js/helper.js）、その一手だけをふつうの速さで実行する。
+  // 考えるのは1フレームに少しずつ（画面は止めない）。上限の時間をこえたら詰みとして、最初からやり直して最初の一手をする
+  var HELP_SLICE_MS = 10, HELP_LIMIT_MS = 3000, HELP_MAX_STEPS = 150000;
+  function nowMs() { return root.performance && root.performance.now ? root.performance.now() : Date.now(); }
+
+  Game.prototype.helpCancel = function () {
+    var h = this.help;
+    h.state = 'idle'; h.search = null; h.runner = null; h.rest = null; h.restarted = false;
+  };
+
+  Game.prototype.helpPress = function () {
+    var h = this.help, w = this.world;
+    if (h.state !== 'idle') return;            // 考え中・実行中にもう一度押しても重ねない
+    if (this.transition || this.celebrate > 0 || this.ui.menuTarget) return;
+    if (w.state !== 'play' && w.state !== 'intro') return;
+    Sfx.help();
+    this.input.reset();
+    h.state = 'think'; h.t0 = nowMs(); h.restarted = false;
+    h.search = new Helper.Search(w, { plan: (BP.HELP_PLANS || {})[this.def.id], live: h.rest, maxSteps: HELP_MAX_STEPS });
+    this.lastAction = w.time;
+  };
+
+  Game.prototype.helpThink = function () {
+    var h = this.help, t = nowMs();
+    while (!h.search.done && nowMs() - t < HELP_SLICE_MS) h.search.work(2000);
+    if (!h.search.done && nowMs() - h.t0 > HELP_LIMIT_MS) h.search.giveUp(false);
+    if (!h.search.done) return;
+    var r = h.search.result;
+    h.log.push({ level: this.def.id, ms: Math.round(nowMs() - h.t0), via: r.restart ? 'restart' : r.via, steps: r.steps,
+      acts: r.acts ? r.acts.map(Helper.actName).join(' ') : '' });
+    if (h.log.length > 200) h.log.shift();
+    if (r.restart) {
+      // 詰み：面を最初からやり直し（ふつうのやり直しと同じ見た目）、その状態から最初の一手を考える
+      if (h.restarted) { this.helpCancel(); return; }
+      this.rewind();
+      h.rest = null; h.restarted = true; h.t0 = nowMs();
+      h.search = new Helper.Search(this.world, { plan: (BP.HELP_PLANS || {})[this.def.id], maxSteps: HELP_MAX_STEPS });
+      return;
+    }
+    h.runner = new Helper.Runner(r.acts, r.rest); h.rest = null; h.search = null;
+    h.state = 'run';
+    var b = this.world.body, bb = this.world.bodyBounds();
+    this.burst(b.x + (bb.minx + bb.maxx + 1) / 2, b.y + bb.miny, 7, { speed: [0.8, 2.2], life: [0.35, 0.7], size: [0.06, 0.12], colors: ['#ffe27a', '#ffffff'], kind: 'star', drag: 3 });
+  };
+
+  // 実行中：1歩ぶんの入力を、お助けの手からもらう（js/helper.js の Runner。テストと同じもの）
+  Game.prototype.helpInput = function () {
+    var h = this.help, inp = h.runner ? h.runner.next(this.world) : null;
+    if (inp) return inp;
+    if (h.runner) h.rest = h.runner.rest;
+    h.runner = null; h.state = 'idle';
+    return { dir: 0, held: false };
   };
 
   // 全部クリア：星がたくさん降って、そのあと面えらびを開く
