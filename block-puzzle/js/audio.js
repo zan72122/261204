@@ -156,6 +156,8 @@
     respawn: function () { noise(0.35, 0.08, 400, 2400); tone('sine', 300, 600, 0.25, 0.1, 0.1); },
     rewind: function () { tone('sine', 900, 300, 0.22, 0.15); noise(0.2, 0.04, 3000, 500); },
     ui: function () { tone('sine', 700, 900, 0.07, 0.12); },
+    // お助け：きらっと小さな鈴（押したとき）
+    help: function () { tone('sine', 1318.5, 1568.0, 0.18, 0.07); tone('sine', 1975.5, 2093.0, 0.22, 0.05, 0.07); },
     fanfare: function () {
       var seq = [523.25, 659.25, 783.99, 1046.5, 783.99, 1046.5, 1318.5];
       for (var i = 0; i < seq.length; i++) tone('triangle', seq[i], seq[i], 0.3, 0.22, i * 0.13);
