@@ -958,14 +958,55 @@
     ctx.beginPath(); rrect(ctx, m1 + 6, m1 + 6, this.w - 2 * m1 - 12, this.h - 2 * m1 - 12, rad, rad, rad, rad); ctx.stroke();
   };
 
-  /* ---------- 固定UI：大きなアイコン2つ（面えらび・巻き戻し） ---------- */
+  /* ---------- 固定UI：大きなアイコン2つ（面えらび・巻き戻し）と、右上の小さなお助けの星 ---------- */
+  // お助けの星は、タップできる広さは他のボタンと同じ（指に十分）で、見た目はその内側に小さく・うすく
   Renderer.prototype.uiButtons = function () {
     var R = clamp(Math.min(this.w, this.h) * 0.048, 30, 46);
     var pad = Math.max(12, R * 0.4);
     return [
       { id: 'menu', x: pad + R, y: pad + R, r: R },
-      { id: 'rewind', x: pad + R * 3 + pad * 0.6, y: pad + R, r: R }
+      { id: 'rewind', x: pad + R * 3 + pad * 0.6, y: pad + R, r: R },
+      { id: 'help', x: this.w - pad - R, y: pad + R, r: R }
     ];
+  };
+
+  // 星の形（5つの角）
+  function starPath(ctx, r, inner) {
+    ctx.beginPath();
+    for (var k = 0; k < 10; k++) {
+      var a = -Math.PI / 2 + k * Math.PI / 5, rr = k % 2 === 0 ? r : r * inner;
+      if (k === 0) ctx.moveTo(Math.cos(a) * rr, Math.sin(a) * rr); else ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr);
+    }
+    ctx.closePath();
+  }
+
+  Renderer.prototype.drawHelpButton = function (bt, ui, time) {
+    var ctx = this.ctx, g = ui.helpGlow || 0, pressed = ui.pressed === 'help';
+    var r = bt.r * 0.62 * (pressed ? 0.9 : 1);
+    ctx.save();
+    ctx.translate(bt.x, bt.y);
+    // うすい丸（ふだんは目立たない）
+    ctx.fillStyle = 'rgba(10,20,34,' + (0.28 + 0.2 * g).toFixed(3) + ')';
+    ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = 'rgba(150,176,214,' + (0.28 + 0.4 * g).toFixed(3) + ')'; ctx.lineWidth = 1.5;
+    ctx.stroke();
+    // 考え中・お助け中は、星のまわりがふんわり光る
+    if (g > 0.01) {
+      ctx.globalCompositeOperation = 'lighter';
+      var gl = ctx.createRadialGradient(0, 0, r * 0.2, 0, 0, r * 1.7);
+      gl.addColorStop(0, 'rgba(255,220,110,' + (0.35 * g).toFixed(3) + ')'); gl.addColorStop(1, 'rgba(255,220,110,0)');
+      ctx.fillStyle = gl;
+      ctx.beginPath(); ctx.arc(0, 0, r * 1.7, 0, Math.PI * 2); ctx.fill();
+      ctx.globalCompositeOperation = 'source-over';
+    }
+    // 星（考え中はくるくる回る）
+    ctx.rotate((ui.helpSpin || 0) + Math.sin(time * 1.3) * 0.06);
+    var sr = r * 0.62 * (1 + 0.08 * g * Math.sin(time * 9));
+    ctx.fillStyle = 'rgba(255,214,90,' + (0.5 + 0.45 * g).toFixed(3) + ')';
+    starPath(ctx, sr, 0.46); ctx.fill();
+    ctx.fillStyle = 'rgba(255,248,215,' + (0.35 + 0.4 * g).toFixed(3) + ')';
+    starPath(ctx, sr * 0.45, 0.46); ctx.fill();
+    ctx.restore();
   };
 
   Renderer.prototype.drawUI = function (ui, time) {
@@ -973,6 +1014,7 @@
     var btns = this.uiButtons();
     for (var i = 0; i < btns.length; i++) {
       var bt = btns[i];
+      if (bt.id === 'help') { if (!ui.menuOpen || ui.menuOpen < 0.5) this.drawHelpButton(bt, ui, time); continue; }
       var pressed = ui.pressed === bt.id;
       var r = bt.r * (pressed ? 0.9 : 1);
       if (bt.id === 'rewind' && ui.rewindPulse > 0) {
